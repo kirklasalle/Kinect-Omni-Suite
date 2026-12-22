@@ -12,7 +12,7 @@
     <AppendTargetFrameworkToOutputPath>true</AppendTargetFrameworkToOutputPath>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <AssemblyTitle>Kinect Omni-Suite Core Engine</AssemblyTitle>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <KinectSdkDir Condition="'$(KINECTSDK10_DIR)' != ''">$(KINECTSDK10_DIR)</KinectSdkDir>
     <KinectSdkDir Condition="'$(KinectSdkDir)' == ''">C:\Program Files\Microsoft SDKs\Kinect\v1.8\</KinectSdkDir>
     <KinectToolkitDir Condition="'$(KINECT_TOOLKIT_DIR)' != ''">$(KINECT_TOOLKIT_DIR)</KinectToolkitDir>

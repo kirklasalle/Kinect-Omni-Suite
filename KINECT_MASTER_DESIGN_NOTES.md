@@ -1,6 +1,6 @@
 # Kinect Omni-Suite — Master Design & Architecture Notes
 
-> **Document Status:** Phases 1 (`v0.1.0`), 2 (`v0.5.0`), 3 (`v0.8.0`) & 4 (`v1.0.0`) Shipped — Phase 5 (`v2.0.0`) Multi-Gen Roadmap Defined (`kirklasalle/Kinect-Omni-Suite`)
+> **Document Status:** Phases 1 (`v0.1.0`), 2 (`v0.5.0`), 3 (`v0.8.0`), 4 (`v1.0.0`) & **Hollywood Voice Stack (`v1.1.0`)** Shipped — Phase 5 (`v2.0.0`) Multi-Gen Roadmap Defined (`kirklasalle/Kinect-Omni-Suite`)
 > **Working Title:** **Kinect Omni-Suite** *(Master Kinect Desktop Powerhouse & Universal Sensor Hub)*
 > **Owner / Author:** Kirk LaSalle
 > **Date:** 2026-12-22
@@ -8,7 +8,7 @@
 > **Target Platform:** Windows · Native WPF (`.NET Framework 4.8.1`, **x64**) + Dual-Plane `KinectBridge` (WebSockets, OSC, OBS, REST/OpenAPI, MCP)
 > **Reference SDK Root:** [`G:\Kinect`](file:///G:/Kinect) & [`C:\Program Files\Microsoft SDKs\Kinect`](file:///C:/Program%20Files/Microsoft%20SDKs/Kinect)
 > **Third-Party Notices:** [`THIRD_PARTY_NOTICES.md`](file:///d:/Projects/Kinect/THIRD_PARTY_NOTICES.md) (MIT `xray-mirror` + `organui/skeleton-3d`; **BodyParts3D © DBCLS, CC BY-SA 2.1 JP**)
-> **Active Default Speech Runtime:** **Option 3** (`LocalAiWhisperPcm` — 16 kHz / 16-bit / Mono PCM ring-buffer hook) pending Hollywood-grade voice system selection; Options 1 & 2 live and hot-swappable.
+> **Active Default Speech Runtime:** **Hollywood Voice Stack — Local Speed King** (`Parakeet TDT 0.6B v3 int8 ONNX` ASR + `Kokoro-82M ONNX` TTS via `companions/hollywood-voice/voice_daemon.py` on `127.0.0.1:8182`), hot-swappable across all 4 tiers (Local Cloning / Cloud Cinema / Gemini Live API) with local Ollama chat & graceful SAPI fallback. Options 1 & 2 remain live and hot-swappable.
 
 ---
 
@@ -413,7 +413,7 @@ Because **Kinect for Windows SDK v1.8** and **SDK v2.0** both ship `Microsoft.Ki
 - [x] **Demo Sim Mode:** 30 Hz synthetic generator running automatically with no camera attached
 - [x] **OBS Video Output:** Zero-plugin OBS Browser Source (`/obs/matte`, `/obs/ir`) shipped
 - [x] **MCP Transports:** Both Streamable HTTP (`/mcp`) and stateless Python `stdio` shim shipped
-- [ ] **Hollywood Voice Stack Pick:** Choose between Parakeet TDT 0.6B v3 + Kokoro-82M (local ~2 GB VRAM), Chatterbox Turbo, ElevenLabs Flash v2.5 / Cartesia Sonic, or Gemini Live API (Option 3 PCM ring buffer remains default).
+- [x] **Hollywood Voice Stack (`v1.1.0`):** Shipped **Local Speed King** (`Parakeet TDT 0.6B v3` + `Kokoro-82M ONNX`) as default, all 4 tiers hot-swappable, local Ollama conversation, 11th MCP tool `kinect_speak`, and Workspace 5 studio controls.
 - [ ] **Xbox One Kinect v2 Adapter:** Acquire USB 3.0 PC Adapter to begin live `KinectBackend.V2` validation for Phase 5 (`v2.0.0`).
 
 ---

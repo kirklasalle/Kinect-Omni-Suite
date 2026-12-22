@@ -19,7 +19,7 @@ namespace KinectCore.Tests
 
         private static int Main()
         {
-            Console.WriteLine("=== Kinect Omni-Suite — KinectCore Unit Tests (Phase 4 v1.0) ===");
+            Console.WriteLine("=== Kinect Omni-Suite — KinectCore Unit Tests (Phase 4+ v1.1) ===");
             RunTest("SetupProfilePresets_DeskFullRoomAndScan", TestSetupProfilePresets);
             RunTest("TiltMotorController_ClampingAndCoalescing", TestTiltMotorController);
             RunTest("DepthProcessor_RenderModesAndRuler", TestDepthProcessor);
@@ -40,6 +40,10 @@ namespace KinectCore.Tests
             RunTest("SpatialSentry_3DTripwirePetFilterAndAudioCorroboration", TestSpatialSentry);
             RunTest("RehabKinetics_RepCountingRomAndInferredFilter", TestRehabKinetics);
             RunTest("InteractiveArt_MultiUserEnergyAndMcpSentryControl", TestInteractiveArtAndMcpSentry);
+            RunTest("HollywoodVoice_TierHotSwapAndConfigDefaults", TestHollywoodVoiceDefaults);
+            RunTest("HollywoodVoice_CommandRouterAndConfirmations", TestHollywoodVoiceCommandRouter);
+            RunTest("KinectBridge_VoiceEndpointsAndMcpSpeakTool", TestBridgeVoiceAndMcpSpeak);
+            RunTest("AudioSpeech_ExternalParakeetTranscriptIngest", TestExternalTranscriptIngest);
 
             Console.WriteLine();
             Console.WriteLine("RESULTS: {0} passed, {1} failed", passed, failed);
@@ -501,6 +505,75 @@ namespace KinectCore.Tests
                 string armDenied = PostJson("http://127.0.0.1:18183/mcp",
                     "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"kinect_sentry_control\",\"arguments\":{\"action\":\"arm\"}}}", null);
                 Assert(armDenied.Contains("PERMISSION_DENIED"), "sentry arm must be denied when Hardware Control scope is OFF.");
+            }
+        }
+
+        private static void TestHollywoodVoiceDefaults()
+        {
+            using (var voice = new HollywoodVoiceEngine())
+            {
+                Assert(voice.Config.ActiveTier == HollywoodVoiceTier.LocalSpeedKing, "Default tier must be LocalSpeedKing.");
+                Assert(voice.Config.KokoroVoiceId == "af_heart", "Default Kokoro voice must be af_heart.");
+
+                voice.SelectTier(HollywoodVoiceTier.CloudCinema);
+                Assert(voice.Config.ActiveTier == HollywoodVoiceTier.CloudCinema, "Hot-swap to CloudCinema must succeed.");
+                voice.SelectTier(HollywoodVoiceTier.LocalVoiceCloning);
+                Assert(voice.Config.ActiveTier == HollywoodVoiceTier.LocalVoiceCloning, "Hot-swap to LocalVoiceCloning must succeed.");
+                voice.SelectTier(HollywoodVoiceTier.GeminiLiveNative);
+                Assert(voice.Config.ActiveTier == HollywoodVoiceTier.GeminiLiveNative, "Hot-swap to GeminiLiveNative must succeed.");
+                voice.SelectTier(HollywoodVoiceTier.LocalSpeedKing);
+                Assert(voice.EngineName.Contains("Kokoro-82M"), "LocalSpeedKing backend name must report Kokoro-82M.");
+            }
+        }
+
+        private static void TestHollywoodVoiceCommandRouter()
+        {
+            var m1 = HollywoodVoiceEngine.MatchCockpitCommand("Please arm sentry now.");
+            Assert(m1.Matched && m1.CommandKey == "arm sentry" && m1.SpokenConfirmation.Length > 0, "Should match 'arm sentry'.");
+
+            var m2 = HollywoodVoiceEngine.MatchCockpitCommand("Can you switch to infrared mode?");
+            Assert(m2.Matched && m2.CommandKey == "infrared mode", "Should match 'infrared mode'.");
+
+            var m3 = HollywoodVoiceEngine.MatchCockpitCommand("What is the weather in Tokyo?");
+            Assert(!m3.Matched, "Conversational question must not match a hardcoded Kinect command.");
+        }
+
+        private static void TestBridgeVoiceAndMcpSpeak()
+        {
+            using (var engine = new KinectEngine())
+            using (var bridge = new KinectBridgeServer(engine))
+            {
+                var cfg = new BridgeConfig { Port = 18184, AllowTelemetryRead = true, AllowAudioTranscripts = false };
+                Assert(bridge.Start(cfg), "Bridge must start on 18184.");
+
+                using (var wc = new WebClient())
+                {
+                    string vStatus = wc.DownloadString("http://127.0.0.1:18184/api/v1/voice/status");
+                    Assert(vStatus.Contains("LocalSpeedKing"), "Voice status must default to LocalSpeedKing.");
+                }
+
+                string toolsList = PostJson("http://127.0.0.1:18184/mcp", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}", null);
+                Assert(toolsList.Contains("kinect_speak"), "tools/list must include 11th tool kinect_speak.");
+
+                string denied = PostJson("http://127.0.0.1:18184/mcp",
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"kinect_speak\",\"arguments\":{\"text\":\"hello\"}}}", null);
+                Assert(denied.Contains("PERMISSION_DENIED"), "kinect_speak must be denied when Audio scope is OFF.");
+
+                string cfgResp = PostJson("http://127.0.0.1:18184/api/v1/voice/config",
+                    "{\"tier\":\"LocalVoiceCloning\",\"voice\":\"am_fenrir\",\"speed\":1.1}", null);
+                Assert(cfgResp.Contains("LocalVoiceCloning") && cfgResp.Contains("am_fenrir"), "Voice config POST must hot-swap tier and voice.");
+            }
+        }
+
+        private static void TestExternalTranscriptIngest()
+        {
+            using (var svc = new AudioBeamAndSpeechService())
+            {
+                SpeechRecognitionEvent captured = null;
+                svc.SpeechRecognized += (s, e) => captured = e;
+                var evt = svc.InjectExternalTranscript("take snapshot", 0.97, "Parakeet TDT 0.6B v3", 14.5);
+                Assert(evt != null && captured != null, "InjectExternalTranscript must emit SpeechRecognized.");
+                Assert(captured.Text == "take snapshot" && Math.Abs(captured.SoundAngleDeg - 14.5) < 0.01, "Transcript payload mismatch.");
             }
         }
 

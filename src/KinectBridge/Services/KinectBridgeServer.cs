@@ -342,6 +342,19 @@ namespace KinectBridge.Services
             }
         }
 
+        public object ExecuteVoiceSpeak(string text, string voiceOverride = null)
+        {
+            var voice = this.engine.AudioSpeech.VoiceEngine;
+            var cfg = voice.Config;
+            if (!string.IsNullOrWhiteSpace(voiceOverride))
+            {
+                cfg.KokoroVoiceId = voiceOverride;
+                voice.UpdateConfig(cfg, pushToDaemon: false);
+            }
+            voice.SpeakAsync(text);
+            return new { ok = true, queued = true, tier = cfg.ActiveTier.ToString(), voice = cfg.KokoroVoiceId };
+        }
+
         public string CaptureStreamPngBase64(string stream, out string error)
         {
             byte[] png = this.EncodeStreamPngBytes(stream, out error);
@@ -598,6 +611,79 @@ namespace KinectBridge.Services
                     await WriteJsonAsync(res, 200, this.json.Serialize(this.GetRecentSpeechPayload()));
                     return;
                 }
+                if (path == "/api/v1/speech/ingest" && req.HttpMethod == "POST")
+                {
+                    string body = new StreamReader(req.InputStream, Encoding.UTF8).ReadToEnd();
+                    var d = this.json.Deserialize<Dictionary<string, object>>(body);
+                    string text = d != null && d.ContainsKey("text") ? Convert.ToString(d["text"]) : string.Empty;
+                    double conf = d != null && d.ContainsKey("confidence") ? Convert.ToDouble(d["confidence"]) : 0.95;
+                    string eng = d != null && d.ContainsKey("engine") ? Convert.ToString(d["engine"]) : "Parakeet TDT 0.6B v3";
+                    double? angle = d != null && d.ContainsKey("sound_angle_deg") ? (double?)Convert.ToDouble(d["sound_angle_deg"]) : null;
+                    var evt = this.engine.AudioSpeech.InjectExternalTranscript(text, conf, eng, angle);
+                    this.RecordAudit(caller, "REST", path, true, "Ingested: " + text);
+                    await WriteJsonAsync(res, 200, this.json.Serialize(new { ok = evt != null, text = text, engine = eng }));
+                    return;
+                }
+                if (path == "/api/v1/voice/status" && req.HttpMethod == "GET")
+                {
+                    var vst = this.engine.AudioSpeech.VoiceEngine.GetStatus();
+                    await WriteJsonAsync(res, 200, this.json.Serialize(new
+                    {
+                        activeTier = vst.ActiveTier.ToString(),
+                        vst.DaemonConnected,
+                        vst.KokoroReady,
+                        vst.ParakeetReady,
+                        vst.AsrBackendLabel,
+                        vst.TtsBackendLabel,
+                        vst.LlmBackendLabel,
+                        vst.IsSpeaking,
+                        vst.LastLatencyMs,
+                        vst.LastUtterance,
+                        vst.LastReply,
+                        vst.UsingFallbackSapi,
+                        vst.StatusMessage
+                    }));
+                    return;
+                }
+                if (path == "/api/v1/voice/config" && req.HttpMethod == "POST")
+                {
+                    string body = new StreamReader(req.InputStream, Encoding.UTF8).ReadToEnd();
+                    var d = this.json.Deserialize<Dictionary<string, object>>(body);
+                    var vcfg = this.engine.AudioSpeech.VoiceEngine.Config;
+                    if (d != null)
+                    {
+                        if (d.ContainsKey("tier"))
+                        {
+                            HollywoodVoiceTier t;
+                            if (Enum.TryParse(Convert.ToString(d["tier"]), true, out t)) vcfg.ActiveTier = t;
+                        }
+                        if (d.ContainsKey("voice")) vcfg.KokoroVoiceId = Convert.ToString(d["voice"]);
+                        if (d.ContainsKey("speed")) vcfg.SpeechSpeed = Convert.ToDouble(d["speed"]);
+                        if (d.ContainsKey("enable_ollama")) vcfg.EnableOllamaChat = Convert.ToBoolean(d["enable_ollama"]);
+                        if (d.ContainsKey("ollama_model")) vcfg.OllamaModel = Convert.ToString(d["ollama_model"]);
+                    }
+                    this.engine.AudioSpeech.VoiceEngine.UpdateConfig(vcfg, pushToDaemon: true);
+                    this.RecordAudit(caller, "REST", path, true, "Voice tier -> " + vcfg.ActiveTier);
+                    await WriteJsonAsync(res, 200, this.json.Serialize(new { ok = true, tier = vcfg.ActiveTier.ToString(), voice = vcfg.KokoroVoiceId, speed = vcfg.SpeechSpeed }));
+                    return;
+                }
+                if (path == "/api/v1/voice/speak" && req.HttpMethod == "POST")
+                {
+                    bool isLoopback = req.RemoteEndPoint != null && IPAddress.IsLoopback(req.RemoteEndPoint.Address);
+                    if (!isLoopback && !this.Config.AllowAudioTranscripts)
+                    {
+                        this.RecordAudit(caller, "REST", path, false, "Audio scope OFF");
+                        await WriteJsonAsync(res, 403, "{\"error\":\"Audio scope disabled\"}");
+                        return;
+                    }
+                    string body = new StreamReader(req.InputStream, Encoding.UTF8).ReadToEnd();
+                    var d = this.json.Deserialize<Dictionary<string, object>>(body);
+                    string text = d != null && d.ContainsKey("text") ? Convert.ToString(d["text"]) : string.Empty;
+                    string voice = d != null && d.ContainsKey("voice") ? Convert.ToString(d["voice"]) : null;
+                    this.RecordAudit(caller, "REST", path, true, "Speak queued (" + text.Length + " chars)");
+                    await WriteJsonAsync(res, 200, this.json.Serialize(this.ExecuteVoiceSpeak(text, voice)));
+                    return;
+                }
                 if (path == "/api/v1/exports")
                 {
                     await WriteJsonAsync(res, 200, this.json.Serialize(this.GetExportedMeshesList()));
@@ -735,7 +821,7 @@ namespace KinectBridge.Services
 
         private static string BuildOpenApiJson(int port)
         {
-            return @"{""openapi"":""3.0.3"",""info"":{""title"":""Kinect Omni-Suite REST API"",""version"":""1.0.0""},""servers"":[{""url"":""http://127.0.0.1:" + port + @"""}],""paths"":{""/api/v1/status"":{""get"":{""summary"":""Sensor & bridge status""}},""/api/v1/spatial-summary"":{""get"":{""summary"":""Latest 3D skeleton, face, joint angles, audio bearing & appliedModes""}},""/api/v1/measure"":{""get"":{""summary"":""Measure 3D camera coordinates at depth pixel (x,y)""}},""/api/v1/capture"":{""get"":{""summary"":""Capture PNG frame (rgb|depth|ir|matte)""}},""/api/v1/speech/recent"":{""get"":{""summary"":""Recent speech transcripts""}},""/api/v1/exports"":{""get"":{""summary"":""List saved 3D meshes""}},""/api/v1/profile"":{""post"":{""summary"":""Switch profile (desk|full_room|handheld_scan)""}},""/api/v1/tilt"":{""post"":{""summary"":""Request rate-limited tilt (-27..+27 deg)""}},""/api/v1/sentry"":{""get"":{""summary"":""Spatial sentry status""},""post"":{""summary"":""Arm or disarm spatial sentry""}},""/mcp"":{""post"":{""summary"":""MCP Streamable HTTP JSON-RPC 2.0 endpoint (10 tools)""}}}}";
+            return @"{""openapi"":""3.0.3"",""info"":{""title"":""Kinect Omni-Suite REST API"",""version"":""1.1.0""},""servers"":[{""url"":""http://127.0.0.1:" + port + @"""}],""paths"":{""/api/v1/status"":{""get"":{""summary"":""Sensor & bridge status""}},""/api/v1/spatial-summary"":{""get"":{""summary"":""Latest 3D skeleton, face, joint angles, audio bearing & appliedModes""}},""/api/v1/measure"":{""get"":{""summary"":""Measure 3D camera coordinates at depth pixel (x,y)""}},""/api/v1/capture"":{""get"":{""summary"":""Capture PNG frame (rgb|depth|ir|matte)""}},""/api/v1/speech/recent"":{""get"":{""summary"":""Recent speech transcripts""}},""/api/v1/speech/ingest"":{""post"":{""summary"":""Ingest transcript from local Parakeet TDT voice daemon""}},""/api/v1/voice/status"":{""get"":{""summary"":""Hollywood Voice Stack status""}},""/api/v1/voice/config"":{""post"":{""summary"":""Hot-swap Hollywood Voice tier, voice, speed & Ollama""}},""/api/v1/voice/speak"":{""post"":{""summary"":""Synthesize & speak text via active voice tier""}},""/api/v1/exports"":{""get"":{""summary"":""List saved 3D meshes""}},""/api/v1/profile"":{""post"":{""summary"":""Switch profile (desk|full_room|handheld_scan)""}},""/api/v1/tilt"":{""post"":{""summary"":""Request rate-limited tilt (-27..+27 deg)""}},""/api/v1/sentry"":{""get"":{""summary"":""Spatial sentry status""},""post"":{""summary"":""Arm or disarm spatial sentry""}},""/mcp"":{""post"":{""summary"":""MCP Streamable HTTP JSON-RPC 2.0 endpoint (11 tools)""}}}}";
         }
 
         private void EmitStatus()

@@ -21,3 +21,9 @@ Snapshots/
 Thumbs.db
 .DS_Store
 *.log
+
+# Hollywood Voice local venv & downloaded ONNX models
+companions/hollywood-voice/.venv/
+companions/hollywood-voice/models/
+__pycache__/
+*.pyc

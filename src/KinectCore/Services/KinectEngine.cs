@@ -127,6 +127,7 @@ namespace KinectCore.Services
         public BodyKineticsService BodyKinetics => this.bodyKineticsService;
         public BackgroundRemovalService BackgroundRemoval => this.backgroundRemovalService;
         public AudioBeamAndSpeechService AudioSpeech => this.audioSpeechService;
+        public HollywoodVoiceEngine Voice => this.audioSpeechService.VoiceEngine;
         public AdaptiveInteractionService AdaptiveInteraction => this.adaptiveInteractionService;
         public KinectFusionService Fusion => this.fusionService;
         public AppliedModesService AppliedModes => this.appliedModesService;

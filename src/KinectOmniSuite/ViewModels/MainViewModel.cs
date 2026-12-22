@@ -132,8 +132,13 @@ namespace KinectOmniSuite.ViewModels
         private string rulerCoordText = "X: --  Y: --  Z: -- m";
         private string rulerPlayerText = "NONE";
         private string rulerStatusText = "HOVER DEPTH VIEW";
-        private string latestLogText = "[READY] Kinect Omni-Suite v1.0 initialized.";
+        private string latestLogText = "[READY] Kinect Omni-Suite v1.1 initialized.";
         private bool audioResetFlash;
+
+        // Hollywood Voice Stack (v1.1)
+        private HollywoodVoiceStatus voiceStatus = new HollywoodVoiceStatus();
+        private string voiceTestPrompt = "Systems online. Kinect Omni-Suite ready for spatial telemetry.";
+        private System.Diagnostics.Process voiceDaemonProcess;
 
         // Phase 4 Applied Modes (Workspace 7)
         private AppliedModeKind selectedAppliedMode = AppliedModeKind.DeskCompanion;
@@ -186,6 +191,9 @@ namespace KinectOmniSuite.ViewModels
             this.engine.BackgroundRemoval.MatteFrameReady += this.OnMatteFrameReady;
             this.engine.AudioSpeech.TelemetryUpdated += this.OnAudioTelemetryUpdated;
             this.engine.AudioSpeech.SpeechRecognized += this.OnSpeechRecognized;
+            this.engine.AudioSpeech.VoiceEngine.StatusChanged += this.OnVoiceStatusChanged;
+            this.engine.AudioSpeech.VoiceEngine.CockpitCommandMatched += (s, m) =>
+                this.uiDispatcher.BeginInvoke((Action)(() => this.ExecuteVoiceCommandKey(m.CommandKey)));
             this.engine.AdaptiveInteraction.TelemetryUpdated += this.OnInteractionTelemetryUpdated;
             this.engine.Fusion.PreviewFrameReady += this.OnFusionPreviewReady;
             this.engine.Fusion.TelemetryUpdated += this.OnFusionTelemetryUpdated;
@@ -290,6 +298,17 @@ namespace KinectOmniSuite.ViewModels
             this.RehabResetCommand = new RelayCommand(() => this.engine.AppliedModes.Rehab.ResetSession());
             this.RefreshWorkshopChecklist(this.engine.AppliedModes.Workshop.GetState());
 
+            this.LaunchVoiceDaemonCommand = new RelayCommand(this.LaunchVoiceDaemon);
+            this.CheckVoiceHealthCommand = new RelayCommand(() => { var _ = this.engine.Voice.CheckDaemonHealthAsync(); });
+            this.VoiceSpeakTestCommand = new RelayCommand(() => this.engine.Voice.SpeakAsync(this.voiceTestPrompt));
+            this.VoiceAskAiCommand = new RelayCommand(() =>
+            {
+                string prompt = this.voiceTestPrompt;
+                string ctx = string.Format("Profile={0}, Users={1}, Dist={2:0.00}m, Tilt={3}deg, SentryArmed={4}",
+                    this.activeProfile, this.activeUsers, this.primaryUserDistanceMeters, this.currentTiltAngle, this.sentryState.IsArmed);
+                var _ = this.engine.Voice.ProcessUtteranceAsync(prompt, () => ctx);
+            });
+
             this.ApplyCapabilities(this.engine.Capabilities);
             this.engine.Start(autoFallbackToDemo: true);
             this.isDemoMode = this.engine.IsDemoMode;
@@ -305,6 +324,9 @@ namespace KinectOmniSuite.ViewModels
         public ObservableCollection<WorkspaceDescriptor> Workspaces { get; }
 
         public Array RehabDrills { get; } = Enum.GetValues(typeof(RehabDrillKind));
+        public Array HollywoodVoiceTiers { get; } = Enum.GetValues(typeof(HollywoodVoiceTier));
+        public Array CloudVoiceProviders { get; } = Enum.GetValues(typeof(CloudVoiceProvider));
+        public string[] KokoroVoicePresets { get; } = HollywoodVoiceEngine.KokoroVoicePresets;
 
         public Array ColorModes { get; } = Enum.GetValues(typeof(ColorVisualMode));
         public Array DepthResolutions { get; } = Enum.GetValues(typeof(DepthResolutionMode));
@@ -340,6 +362,29 @@ namespace KinectOmniSuite.ViewModels
         public ICommand SentryToggleArmCommand { get; }
         public ICommand SentryClearEventsCommand { get; }
         public ICommand RehabResetCommand { get; }
+        public ICommand LaunchVoiceDaemonCommand { get; }
+        public ICommand CheckVoiceHealthCommand { get; }
+        public ICommand VoiceSpeakTestCommand { get; }
+        public ICommand VoiceAskAiCommand { get; }
+
+        // Hollywood Voice Stack Properties (v1.1)
+        public bool VoiceDaemonConnected => this.voiceStatus.DaemonConnected;
+        public string VoiceDaemonBadge => this.voiceStatus.DaemonConnected ? "DAEMON: ONLINE" : "DAEMON: STANDBY";
+        public string VoiceLatencyLabel => this.voiceStatus.LastLatencyMs > 0 ? string.Format("LATENCY: {0} ms", this.voiceStatus.LastLatencyMs) : "LATENCY: -- ms";
+        public string VoiceStatusText => this.voiceStatus.StatusMessage;
+        public string VoiceLastReplyText => string.IsNullOrEmpty(this.voiceStatus.LastReply) ? string.Empty : "AI: " + this.voiceStatus.LastReply;
+        public string VoiceTestPrompt { get { return this.voiceTestPrompt; } set { this.voiceTestPrompt = value; this.OnPropertyChanged(); } }
+        public HollywoodVoiceTier SelectedVoiceTier { get { return this.engine.Voice.Config.ActiveTier; } set { this.engine.Voice.SelectTier(value); this.OnPropertyChanged(); } }
+        public string SelectedKokoroVoice { get { return this.engine.Voice.Config.KokoroVoiceId; } set { var c = this.engine.Voice.Config; c.KokoroVoiceId = value; this.engine.Voice.UpdateConfig(c); this.OnPropertyChanged(); } }
+        public double VoiceSpeed { get { return this.engine.Voice.Config.SpeechSpeed; } set { var c = this.engine.Voice.Config; c.SpeechSpeed = value; this.engine.Voice.UpdateConfig(c); this.OnPropertyChanged(); } }
+        public bool VoiceSpokenConfirmations { get { return this.engine.Voice.Config.SpokenConfirmationsEnabled; } set { var c = this.engine.Voice.Config; c.SpokenConfirmationsEnabled = value; this.engine.Voice.UpdateConfig(c, false); this.OnPropertyChanged(); } }
+        public bool VoiceOllamaEnabled { get { return this.engine.Voice.Config.EnableOllamaChat; } set { var c = this.engine.Voice.Config; c.EnableOllamaChat = value; this.engine.Voice.UpdateConfig(c, false); this.OnPropertyChanged(); } }
+        public string VoiceOllamaModel { get { return this.engine.Voice.Config.OllamaModel; } set { var c = this.engine.Voice.Config; c.OllamaModel = value; this.engine.Voice.UpdateConfig(c, false); this.OnPropertyChanged(); } }
+        public CloudVoiceProvider SelectedCloudProvider { get { return this.engine.Voice.Config.CloudProvider; } set { var c = this.engine.Voice.Config; c.CloudProvider = value; this.engine.Voice.UpdateConfig(c); this.OnPropertyChanged(); } }
+        public string VoiceChatterboxUrl { get { return this.engine.Voice.Config.ChatterboxEndpoint; } set { var c = this.engine.Voice.Config; c.ChatterboxEndpoint = value; this.engine.Voice.UpdateConfig(c); this.OnPropertyChanged(); } }
+        public string VoiceElevenLabsKey { get { return this.engine.Voice.Config.ElevenLabsApiKey; } set { var c = this.engine.Voice.Config; c.ElevenLabsApiKey = value; this.engine.Voice.UpdateConfig(c); this.OnPropertyChanged(); } }
+        public string VoiceCartesiaKey { get { return this.engine.Voice.Config.CartesiaApiKey; } set { var c = this.engine.Voice.Config; c.CartesiaApiKey = value; this.engine.Voice.UpdateConfig(c); this.OnPropertyChanged(); } }
+        public string VoiceGeminiKey { get { return this.engine.Voice.Config.GeminiApiKey; } set { var c = this.engine.Voice.Config; c.GeminiApiKey = value; this.engine.Voice.UpdateConfig(c); this.OnPropertyChanged(); } }
 
         // Phase 4 Applied Modes Properties
         public bool IsDeskMode => this.selectedAppliedMode == AppliedModeKind.DeskCompanion;
@@ -1025,20 +1070,111 @@ namespace KinectOmniSuite.ViewModels
                 this.SpeechTranscripts.Insert(0, line);
                 while (this.SpeechTranscripts.Count > 30) this.SpeechTranscripts.RemoveAt(this.SpeechTranscripts.Count - 1);
 
-                switch (evt.Text.ToLowerInvariant())
-                {
-                    case "tilt up": this.TiltSliderValue = Math.Min(27, this.CurrentTiltAngle + 5); break;
-                    case "tilt down": this.TiltSliderValue = Math.Max(-27, this.CurrentTiltAngle - 5); break;
-                    case "level": this.TiltSliderValue = 0; break;
-                    case "infrared mode": this.ColorMode = ColorVisualMode.Infrared640x480Fps30; break;
-                    case "color mode": this.ColorMode = ColorVisualMode.Rgb640x480Fps30; break;
-                    case "desk profile": this.SetProfile(PhysicalSetupProfile.Desk); break;
-                    case "room profile": this.SetProfile(PhysicalSetupProfile.FullRoom); break;
-                    case "scan profile": this.SetProfile(PhysicalSetupProfile.Handheld3DScan); break;
-                    case "x-ray skull": this.SelectedWorkspaceIndex = 2; break;
-                    case "take snapshot": this.CaptureSnapshot(); break;
-                }
+                string ctx = string.Format("Profile={0}, Users={1}, Dist={2:0.00}m, Tilt={3}deg, SentryArmed={4}",
+                    this.activeProfile, this.activeUsers, this.primaryUserDistanceMeters, this.currentTiltAngle, this.sentryState.IsArmed);
+                var _ = this.engine.Voice.ProcessUtteranceAsync(evt.Text, () => ctx);
             }));
+        }
+
+        private void OnVoiceStatusChanged(object sender, HollywoodVoiceStatus st)
+        {
+            if (st == null) return;
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+            {
+                this.voiceStatus = st;
+                this.OnPropertyChanged(nameof(this.VoiceDaemonConnected));
+                this.OnPropertyChanged(nameof(this.VoiceDaemonBadge));
+                this.OnPropertyChanged(nameof(this.VoiceLatencyLabel));
+                this.OnPropertyChanged(nameof(this.VoiceStatusText));
+                this.OnPropertyChanged(nameof(this.VoiceLastReplyText));
+            }));
+        }
+
+        private void ExecuteVoiceCommandKey(string key)
+        {
+            switch ((key ?? string.Empty).ToLowerInvariant())
+            {
+                case "tilt up": this.TiltSliderValue = Math.Min(27, this.CurrentTiltAngle + 5); break;
+                case "tilt down": this.TiltSliderValue = Math.Max(-27, this.CurrentTiltAngle - 5); break;
+                case "level": this.TiltSliderValue = 0; break;
+                case "infrared mode": this.ColorMode = ColorVisualMode.Infrared640x480Fps30; break;
+                case "color mode": this.ColorMode = ColorVisualMode.Rgb640x480Fps30; break;
+                case "desk profile": this.SetProfile(PhysicalSetupProfile.Desk); break;
+                case "room profile": this.SetProfile(PhysicalSetupProfile.FullRoom); break;
+                case "scan profile": this.SetProfile(PhysicalSetupProfile.Handheld3DScan); break;
+                case "x-ray skull": this.SelectedWorkspaceIndex = 2; break;
+                case "take snapshot": this.CaptureSnapshot(); break;
+                case "arm sentry":
+                    this.engine.AppliedModes.Sentry.IsArmed = true;
+                    this.SelectedWorkspaceIndex = 7;
+                    break;
+                case "disarm sentry":
+                    this.engine.AppliedModes.Sentry.IsArmed = false;
+                    break;
+                case "start timer":
+                case "pause timer":
+                    this.engine.AppliedModes.Workshop.StartPauseTimer();
+                    break;
+                case "reset timer":
+                    this.engine.AppliedModes.Workshop.ResetTimer();
+                    break;
+                case "calibrate posture":
+                    if (this.latestBodyFrame != null) this.engine.AppliedModes.Desk.Calibrate(this.latestBodyFrame);
+                    break;
+                case "start scan":
+                    this.SetProfile(PhysicalSetupProfile.Handheld3DScan);
+                    this.engine.Fusion.StartScan(this.engine.IsDemoMode);
+                    break;
+                case "pause scan":
+                    this.engine.Fusion.TogglePause();
+                    break;
+                case "export mesh":
+                    this.engine.Fusion.ExportMesh(this.exportsDirectory, FusionExportFormat.PlyColored);
+                    break;
+            }
+        }
+
+        private void LaunchVoiceDaemon()
+        {
+            try
+            {
+                if (this.voiceDaemonProcess != null && !this.voiceDaemonProcess.HasExited)
+                {
+                    var _ = this.engine.Voice.CheckDaemonHealthAsync();
+                    return;
+                }
+
+                string repoRoot = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "..", ".."));
+                string daemonDir = Path.Combine(repoRoot, "companions", "hollywood-voice");
+                if (!Directory.Exists(daemonDir))
+                {
+                    daemonDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "companions", "hollywood-voice");
+                }
+                string scriptPath = Path.Combine(daemonDir, "voice_daemon.py");
+                string venvPy = Path.Combine(daemonDir, ".venv", "Scripts", "python.exe");
+                string pyExe = File.Exists(venvPy) ? venvPy : "py";
+                string args = File.Exists(venvPy) ? "\"" + scriptPath + "\"" : "-3.12 \"" + scriptPath + "\"";
+
+                this.voiceDaemonProcess = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = pyExe,
+                    Arguments = args,
+                    WorkingDirectory = daemonDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+
+                this.LatestLogText = "[VOICE] Launching Hollywood Voice Daemon (Parakeet + Kokoro-82M)...";
+                System.Threading.Tasks.Task.Run(async () =>
+                {
+                    await System.Threading.Tasks.Task.Delay(3500);
+                    await this.engine.Voice.CheckDaemonHealthAsync();
+                });
+            }
+            catch (Exception ex)
+            {
+                this.LatestLogText = "[VOICE] Daemon launch error: " + ex.Message;
+            }
         }
 
         private void OnInteractionTelemetryUpdated(object sender, InteractionTelemetryData data)
@@ -1246,6 +1382,14 @@ namespace KinectOmniSuite.ViewModels
 
         public void Dispose()
         {
+            try
+            {
+                if (this.voiceDaemonProcess != null && !this.voiceDaemonProcess.HasExited)
+                {
+                    this.voiceDaemonProcess.Kill();
+                }
+            }
+            catch { }
             this.bridgeServer.Dispose();
             this.engine.Dispose();
         }

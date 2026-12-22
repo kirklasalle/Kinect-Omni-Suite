@@ -4,7 +4,7 @@
 
 **Turn a classic Kinect for Windows v1 into a dark-mode telemetry cockpit: live 3D BodyParts3D X-Ray Mirror, GPU 3D scanner, OBS depth-keyed green-screen, Blender mocap rig, and MCP-powered spatial eye for AI agents.**
 
-![Version](https://img.shields.io/badge/version-v1.0.0%20Phase%204-00E5FF?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v1.1.0%20Hollywood%20Voice-00E5FF?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/.NET%20Framework-4.8.1%20x64-512BD4?style=for-the-badge&logo=dotnet)
 ![SDK](https://img.shields.io/badge/Kinect%20SDK-v1.8%20%2B%20Toolkit-0078D4?style=for-the-badge)
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20stdio-FFB300?style=for-the-badge)
@@ -22,10 +22,10 @@
 | **2. Body** | **BodyParts3D X-Ray Mirror & Kinetics** | **100% offline scientific full human skeleton** (`cranium`, hinged `jaw` driven by `JawLower`, `cerebrum`, `hindbrain`, `muscles`, `eyes` from `xray-mirror` + **14 BodyParts3D post-cranial segments / 42,380 tris** from `organui/skeleton-3d`), 20-joint telemetry skeleton (`Inferred` joints in amber), 26 callout labels, Hand-Tracked X-Ray Lens, 6 Animation Unit meters, joint angles, and CSV recording. |
 | **3. Scan** | **3D Fusion Scanner Studio** | GPU-accelerated (`AMP`) volumetric reconstruction: **Handheld Orbit** (primary), *Experimental Turntable*, *Portrait Head Bust*, *Room Corner*, alignment-energy health gauge, `CameraPoseFinder`, and **`.PLY` (vertex color default) / `.OBJ` / binary `.STL`** export. |
 | **4. Matte** | **Green-Screen Studio** | Depth-keyed RGBA foreground cutout (no physical green screen!), alpha-feather edge smoothing, 5 backdrops (`ChromaGreen`, `ChromaBlue`, `DarkStudio`, `DeepCyanGrid`, checkerboard), and PNG cutout export. |
-| **5. Audio** | **4-Mic Radar & 3-Runtime Voice** | Polar beamforming radar (`-50°` to `+50°`), waveform/RMS + VAD oscilloscope, AEC/NS toggles, auto-rearm on SDK v1.x skeleton reset, and **hot-swappable speech runtimes** (**Option 3 `16 kHz` PCM Whisper/AI hook [DEFAULT]**, **Option 2 Speech Platform v11 Kinect model**, **Option 1 Windows `System.Speech`**). |
+| **5. Audio** | **4-Mic Radar & Hollywood Voice Stack** | Polar beamforming radar (`-50°` to `+50°`), waveform/RMS + VAD scope, **Hollywood Voice Stack Studio** (**Local Speed King DEFAULT**: NVIDIA Parakeet TDT 0.6B v3 ONNX ASR + Kokoro-82M ONNX TTS; hot-swappable with Chatterbox Turbo, ElevenLabs/Cartesia Cloud Cinema, and Gemini Live API), local **Ollama (`llama3.2:3b`)** conversation, direct Kinect voice commands, and graceful SAPI fallback. |
 | **6. Touch** | **Touchless & Adaptive UI Lab** | Hysteresis-smoothed *Far / Mid / Near* distance zones morphing UI scale dynamically, `InteractionStream` air-grip cursor, 2-point calibration, and **Voice-Only Sunlight Washout Fallback**. |
 | **7. Apps** | **Applied Modes *(All 5 Live!)*** | **Idea C** Desk Companion (`TooNear` guard + sit/stand auto-tilt), **Idea D** Workshop Display (timers, checklist, sunlight voice fallback), **Idea E** Night-Vision Spatial Sentry (58.5° FOV radar, pet filter, audio corroboration), **Idea F1** Rehab/Fitness Kinetics (`Inferred`-skip + non-medical disclaimer), and **Idea F2** 6-user `PlayerIndex` Interactive Art (`/kinect/art/note` OSC). |
-| **8. Bridge** | **Universal Hub & MCP Agent Server** | Tray-capable dual-plane server: **Layer 4A** (WebSocket telemetry, `16 kHz` PCM, OBS Browser Source, fused OSC/UDP incl. `/kinect/art/note`) + **Layer 4B** (REST/OpenAPI `/api/v1/...`, **10 MCP tools** incl. `kinect_sentry_control` + `stdio` shim), 4 opt-in privacy switches, Bearer token, amber `AGENT ACTIVE` badge & audit log. |
+| **8. Bridge** | **Universal Hub & MCP Agent Server** | Tray-capable dual-plane server: **Layer 4A** (WebSocket telemetry, `16 kHz` PCM, OBS Browser Source, fused OSC/UDP incl. `/kinect/art/note`) + **Layer 4B** (REST/OpenAPI `/api/v1/...` incl. `/api/v1/voice/*` & `/api/v1/speech/ingest`, **11 MCP tools** incl. `kinect_sentry_control` & `kinect_speak` + `stdio` shim), 4 opt-in privacy switches, Bearer token, amber `AGENT ACTIVE` badge & audit log. |
 
 ---
 
@@ -63,6 +63,7 @@ flowchart LR
 | **Modern Web / Three.js 3D Dashboard** | [`companions/web-dashboard/index.html`](companions/web-dashboard/index.html) | WebSocket + REST + Fresnel X-Ray GLSL shader |
 | **Zero-Plugin OBS Browser Source** | [`companions/obs-overlay/matte.html`](companions/obs-overlay/matte.html) | `http://127.0.0.1:8181/obs/matte?stream=matte` |
 | **Python AI Agent & Option 3 Voice Worker** | [`companions/python-ai-agent/`](companions/python-ai-agent/) | `ws://.../ws/telemetry` + `ws://.../ws/audio-pcm` |
+| **Hollywood Voice Stack Daemon (Parakeet + Kokoro-82M)** | [`companions/hollywood-voice/`](companions/hollywood-voice/) | `http://127.0.0.1:8182` (`/health`, `/v1/speak`, `/v1/config`, `/v1/transcribe_wav`) |
 | **Blender OSC / UDP Mocap Receiver** | [`companions/blender-mocap/kinect_osc_receiver.py`](companions/blender-mocap/kinect_osc_receiver.py) | UDP port `9000` (Skeleton + Face 6-DOF/AUs + Hands) |
 | **MCP `stdio` Shim (Zero Deps)** | [`companions/mcp-stdio-shim/kinect_mcp_stdio.py`](companions/mcp-stdio-shim/kinect_mcp_stdio.py) | `stdio` JSON-RPC 2.0 → `http://127.0.0.1:8181/mcp` |
 
@@ -102,7 +103,7 @@ No physical Kinect plugged in? It automatically boots into **30 Hz Demo Sim Mode
 
 ![Kinect 360 (v1) & Xbox One (v2) Studio Blueprint](docs/assets/banner-option-a-studio-blueprint.jpg)
 
-> **Current release (`v1.0.0`):** All 8 workspaces live with native support for **Kinect for Windows v1** (SDK v1.8 — Near Mode `~0.4 m`, IR emitter toggle, Pro Camera Settings) and graceful degradation for **Kinect for Xbox 360 (v1)**.
+> **Current release (`v1.1.0`):** All 8 workspaces live + **Hollywood Voice Stack** (**Local Speed King DEFAULT**: Parakeet TDT 0.6B v3 + Kokoro-82M ONNX, 4 hot-swappable tiers, local Ollama chat, 11 MCP tools) for **Kinect for Windows v1** (SDK v1.8) with graceful degradation for **Kinect for Xbox 360 (v1)**.
 
 ### Phase 5 (`v2.0.0`) — Multi-Generation Hardware Roadmap
 | Generation / Backend | Depth & RGB | Bodies / Face | Key Architectural Note |

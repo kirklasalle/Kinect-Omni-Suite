@@ -51,6 +51,7 @@ namespace KinectCore.Services
 
         private readonly object syncLock = new object();
         private readonly byte[] pcmRingBuffer = new byte[RingBufferCapacity];
+        private readonly HollywoodVoiceEngine voiceEngine = new HollywoodVoiceEngine();
         private int ringWritePos;
         private int ringValidBytes;
 
@@ -83,6 +84,29 @@ namespace KinectCore.Services
         public SpeechRuntimeOption ActiveRuntime
         {
             get { lock (this.syncLock) { return this.activeRuntime; } }
+        }
+
+        public HollywoodVoiceEngine VoiceEngine => this.voiceEngine;
+
+        /// <summary>
+        /// Accepts transcripts pushed from the local Python Hollywood Voice Daemon (e.g. Parakeet TDT 0.6B v3)
+        /// and emits SpeechRecognized for unified UI logging, command routing, and Ollama conversation.
+        /// </summary>
+        public SpeechRecognitionEvent InjectExternalTranscript(string text, double confidence = 0.95, string engineLabel = "Parakeet TDT 0.6B v3", double? soundAngleDeg = null)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            var evt = new SpeechRecognitionEvent
+            {
+                Text = text.Trim(),
+                CommandTag = string.IsNullOrWhiteSpace(engineLabel) ? "HOLLYWOOD_ASR" : engineLabel.ToUpperInvariant().Replace(' ', '_'),
+                Confidence = Math.Max(0.0, Math.Min(1.0, confidence)),
+                Engine = SpeechRuntimeOption.LocalAiWhisperPcm,
+                SoundAngleDeg = soundAngleDeg.HasValue ? soundAngleDeg.Value : this.sourceAngleDeg,
+                Timestamp = DateTime.Now
+            };
+            this.LogMessage?.Invoke(string.Format("[{0}] \"{1}\" ({2:0%})", engineLabel, evt.Text, evt.Confidence));
+            this.SpeechRecognized?.Invoke(this, evt);
+            return evt;
         }
 
         public double ConfidenceThreshold
@@ -252,7 +276,8 @@ namespace KinectCore.Services
                     ActiveRuntimeStatus = this.activeRuntimeStatus,
                     AudioReArmCount = this.audioReArmCount,
                     EchoCancellationEnabled = this.echoCancellationEnabled,
-                    NoiseSuppressionEnabled = this.noiseSuppressionEnabled
+                    NoiseSuppressionEnabled = this.noiseSuppressionEnabled,
+                    VoiceResponseHookStatus = this.voiceEngine.GetStatus().StatusMessage
                 };
             }
         }
@@ -474,6 +499,7 @@ namespace KinectCore.Services
             if (this.disposed) return;
             this.disposed = true;
             this.StopCapture();
+            this.voiceEngine.Dispose();
         }
 
         private sealed class LocalAiPcmRingProvider : ISpeechProvider

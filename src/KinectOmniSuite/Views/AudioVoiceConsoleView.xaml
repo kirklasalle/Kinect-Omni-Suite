@@ -6,7 +6,7 @@
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="10" />
-            <ColumnDefinition Width="340" />
+            <ColumnDefinition Width="385" />
         </Grid.ColumnDefinitions>
 
         <!-- LEFT: Polar Beamforming Radar + Live Waveform Oscilloscope -->
@@ -14,7 +14,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
                 <RowDefinition Height="10" />
-                <RowDefinition Height="170" />
+                <RowDefinition Height="165" />
             </Grid.RowDefinitions>
 
             <!-- Polar Radar -->
@@ -42,65 +42,151 @@
             </Border>
         </Grid>
 
-        <!-- RIGHT: Selectable 3-Runtime Speech Selector + Controls + Transcript -->
+        <!-- RIGHT: Hollywood Voice Stack Studio + 3-Runtime Speech Selector + Transcript -->
         <Border Grid.Column="2" Background="{StaticResource SurfacePanelBrush}" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="4">
             <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
                 <StackPanel>
-                    <TextBlock Text="SPEECH RUNTIME SELECTOR (HOT-SWAPPABLE)" Style="{StaticResource SectionHeaderText}" Foreground="{StaticResource AccentCyanBrush}" />
+                    <!-- HOLLYWOOD VOICE STACK STUDIO -->
+                    <TextBlock Text="HOLLYWOOD VOICE STACK STUDIO (v1.1)" Style="{StaticResource SectionHeaderText}" Foreground="{StaticResource AccentAmberBrush}" />
+                    <Border Style="{StaticResource DeckCard}" BorderBrush="{StaticResource AccentCyanBrush}">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                                    <Ellipse Width="8" Height="8" Margin="0,0,6,0">
+                                        <Ellipse.Style>
+                                            <Style TargetType="Ellipse">
+                                                <Setter Property="Fill" Value="{StaticResource AccentAmberBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding VoiceDaemonConnected}" Value="True">
+                                                        <Setter Property="Fill" Value="{StaticResource StatusLockedBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Ellipse.Style>
+                                    </Ellipse>
+                                    <TextBlock Text="{Binding VoiceDaemonBadge}" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding VoiceLatencyLabel}" FontFamily="{StaticResource MonoFont}" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" DockPanel.Dock="Right" />
+                            </DockPanel>
 
+                            <TextBlock Text="ACTIVE VOICE TIER (HOT-SWAPPABLE)" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,3" />
+                            <ComboBox Style="{StaticResource CockpitComboBox}" ItemsSource="{Binding HollywoodVoiceTiers}"
+                                      SelectedItem="{Binding SelectedVoiceTier, Mode=TwoWay}" Margin="0,0,0,8" />
+
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.2*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="KOKORO VOICE PRESET" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,3" />
+                                    <ComboBox Style="{StaticResource CockpitComboBox}" ItemsSource="{Binding KokoroVoicePresets}"
+                                              SelectedItem="{Binding SelectedKokoroVoice, Mode=TwoWay}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="{Binding VoiceSpeed, StringFormat=SPEED: {0:0.00}×}" FontFamily="{StaticResource MonoFont}" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,3" />
+                                    <Slider Minimum="0.7" Maximum="1.4" TickFrequency="0.05" Value="{Binding VoiceSpeed, Mode=TwoWay}" Style="{StaticResource CockpitSlider}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <UniformGrid Columns="2" Margin="0,4,0,8">
+                                <Button Content="LAUNCH DAEMON" Style="{StaticResource CyanActionButton}" Padding="6,5" FontSize="10.5" Margin="0,0,4,0"
+                                        Command="{Binding LaunchVoiceDaemonCommand}" />
+                                <Button Content="CHECK HEALTH" Style="{StaticResource CockpitButton}" Padding="6,5" FontSize="10.5" Margin="4,0,0,0"
+                                        Command="{Binding CheckVoiceHealthCommand}" />
+                            </UniformGrid>
+
+                            <CheckBox Content="Spoken Command Confirmations" Style="{StaticResource CockpitSwitch}" IsChecked="{Binding VoiceSpokenConfirmations, Mode=TwoWay}" />
+                            <CheckBox Content="Local Ollama Conversation" Style="{StaticResource CockpitSwitch}" IsChecked="{Binding VoiceOllamaEnabled, Mode=TwoWay}" />
+
+                            <DockPanel Margin="0,4,0,6">
+                                <TextBlock Text="OLLAMA MODEL:" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBox Text="{Binding VoiceOllamaModel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         Background="#0B0E12" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderHairlineBrush}"
+                                         FontFamily="{StaticResource MonoFont}" FontSize="10.5" Padding="5,3" />
+                            </DockPanel>
+
+                            <TextBlock Text="TEST SPEECH / ASK COCKPIT AI" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,3" />
+                            <TextBox Text="{Binding VoiceTestPrompt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Background="#0B0E12" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderHairlineBrush}"
+                                     FontFamily="{StaticResource MonoFont}" FontSize="10.5" Padding="6,4" Margin="0,0,0,5" />
+                            <UniformGrid Columns="2" Margin="0,0,0,6">
+                                <Button Content="SPEAK TEST" Style="{StaticResource CyanActionButton}" Padding="6,5" FontSize="10.5" Margin="0,0,4,0"
+                                        Command="{Binding VoiceSpeakTestCommand}" />
+                                <Button Content="ASK COCKPIT AI" Style="{StaticResource CockpitButton}" Padding="6,5" FontSize="10.5" Margin="4,0,0,0"
+                                        Command="{Binding VoiceAskAiCommand}" />
+                            </UniformGrid>
+
+                            <TextBlock Text="{Binding VoiceStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                       Foreground="{StaticResource StatusLockedBrush}" TextWrapping="Wrap" Margin="0,0,0,4" />
+                            <TextBlock Text="{Binding VoiceLastReplyText}" FontSize="10" Foreground="{StaticResource TextPrimaryBrush}"
+                                       TextWrapping="Wrap" Margin="0,0,0,4" />
+
+                            <!-- Collapsible Cloud / Voice-Clone Keys (In-Memory Only) -->
+                            <Expander IsExpanded="False" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0">
+                                <Expander.Header>
+                                    <TextBlock Text="CLOUD / CLONE CREDENTIALS (IN-MEMORY)" FontSize="9.5" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                                </Expander.Header>
+                                <StackPanel Margin="0,6,0,0">
+                                    <TextBlock Text="Cloud Provider" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" />
+                                    <ComboBox Style="{StaticResource CockpitComboBox}" ItemsSource="{Binding CloudVoiceProviders}"
+                                              SelectedItem="{Binding SelectedCloudProvider, Mode=TwoWay}" Margin="0,2,0,5" />
+                                    <TextBlock Text="Chatterbox URL (Tier 2)" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" />
+                                    <TextBox Text="{Binding VoiceChatterboxUrl, Mode=TwoWay}" Background="#0B0E12" Foreground="{StaticResource TextPrimaryBrush}"
+                                             BorderBrush="{StaticResource BorderHairlineBrush}" FontFamily="{StaticResource MonoFont}" FontSize="9.5" Padding="4,2" Margin="0,2,0,5" />
+                                    <TextBlock Text="ElevenLabs API Key (env ELEVENLABS_API_KEY)" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" />
+                                    <TextBox Text="{Binding VoiceElevenLabsKey, Mode=TwoWay}" Background="#0B0E12" Foreground="{StaticResource TextPrimaryBrush}"
+                                             BorderBrush="{StaticResource BorderHairlineBrush}" FontFamily="{StaticResource MonoFont}" FontSize="9.5" Padding="4,2" Margin="0,2,0,5" />
+                                    <TextBlock Text="Cartesia API Key (env CARTESIA_API_KEY)" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" />
+                                    <TextBox Text="{Binding VoiceCartesiaKey, Mode=TwoWay}" Background="#0B0E12" Foreground="{StaticResource TextPrimaryBrush}"
+                                             BorderBrush="{StaticResource BorderHairlineBrush}" FontFamily="{StaticResource MonoFont}" FontSize="9.5" Padding="4,2" Margin="0,2,0,5" />
+                                    <TextBlock Text="Gemini API Key (env GEMINI_API_KEY)" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" />
+                                    <TextBox Text="{Binding VoiceGeminiKey, Mode=TwoWay}" Background="#0B0E12" Foreground="{StaticResource TextPrimaryBrush}"
+                                             BorderBrush="{StaticResource BorderHairlineBrush}" FontFamily="{StaticResource MonoFont}" FontSize="9.5" Padding="4,2" />
+                                    <TextBlock Text="Keys stay in RAM only — never saved to disk or git." FontSize="9" Foreground="{StaticResource AccentAmberBrush}" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Expander>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 3-RUNTIME ASR SELECTOR -->
+                    <TextBlock Text="SPEECH RUNTIME SELECTOR (HOT-SWAPPABLE)" Style="{StaticResource SectionHeaderText}" Foreground="{StaticResource AccentCyanBrush}" />
                     <Border Style="{StaticResource DeckCard}">
                         <StackPanel>
-                            <RadioButton GroupName="SpeechOpts" Content="Option 3 (DEFAULT): Local AI / Whisper PCM"
+                            <RadioButton GroupName="SpeechOpts" Content="Option 3 (DEFAULT): Local AI / Parakeet PCM"
                                          Foreground="{StaticResource AccentCyanBrush}" FontWeight="Bold" FontSize="11"
                                          IsChecked="{Binding IsSpeechOption3, Mode=OneWay}"
                                          Command="{Binding SelectSpeechRuntimeCommand}" CommandParameter="{x:Static models:SpeechRuntimeOption.LocalAiWhisperPcm}" />
-                            <TextBlock Text="Streams noise-suppressed 16 kHz PCM into ring-buffer (ready for Phase 3 Whisper / Hollywood-grade voice system)."
-                                       FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="20,2,0,8" />
+                            <TextBlock Text="Streams 16 kHz beamformed PCM to Parakeet TDT 0.6B v3 ONNX daemon."
+                                       FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="20,2,0,6" />
 
                             <RadioButton GroupName="SpeechOpts" Content="Option 2: Microsoft Speech v11 (Kinect Model)"
                                          Foreground="{StaticResource TextPrimaryBrush}" FontWeight="SemiBold" FontSize="11"
                                          IsChecked="{Binding IsSpeechOption2, Mode=OneWay}"
                                          Command="{Binding SelectSpeechRuntimeCommand}" CommandParameter="{x:Static models:SpeechRuntimeOption.KinectSpeechV11}" />
-                            <TextBlock Text="SR_MS_en-US_Kinect_11.0 (installed). Best local far-field command grammar."
-                                       FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="20,2,0,8" />
-
                             <RadioButton GroupName="SpeechOpts" Content="Option 1: Windows Built-in System.Speech"
-                                         Foreground="{StaticResource TextPrimaryBrush}" FontWeight="SemiBold" FontSize="11"
+                                         Foreground="{StaticResource TextPrimaryBrush}" FontWeight="SemiBold" FontSize="11" Margin="0,4,0,0"
                                          IsChecked="{Binding IsSpeechOption1, Mode=OneWay}"
                                          Command="{Binding SelectSpeechRuntimeCommand}" CommandParameter="{x:Static models:SpeechRuntimeOption.WindowsSystemSpeech}" />
-                            <TextBlock Text="MS-1033-80-DESK (installed). Zero-dependency desktop fallback."
-                                       FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="20,2,0,0" />
                         </StackPanel>
                     </Border>
 
                     <Border Style="{StaticResource DeckCard}">
                         <StackPanel>
-                            <TextBlock Text="RUNTIME STATUS" Style="{StaticResource SectionHeaderText}" />
-                            <TextBlock Text="{Binding AudioRuntimeStatus}" FontFamily="{StaticResource MonoFont}" FontSize="10"
-                                       Foreground="{StaticResource StatusLockedBrush}" TextWrapping="Wrap" Margin="0,0,0,6" />
                             <TextBlock Text="{Binding PcmBufferLabel}" FontFamily="{StaticResource MonoFont}" FontSize="10"
                                        Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,0,4" />
-                            <ProgressBar Maximum="10000" Value="{Binding PcmBufferedMs, Mode=OneWay}" Height="6" Foreground="{StaticResource AccentCyanBrush}" Background="#1B2530" Margin="0,0,0,6" />
-                            <TextBlock Text="{Binding AudioReArmLabel}" FontFamily="{StaticResource MonoFont}" FontSize="9.5"
-                                       Foreground="{StaticResource AccentAmberBrush}" />
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource DeckCard}">
-                        <StackPanel>
-                            <TextBlock Text="MIC ARRAY DSP &amp; VOICE RESPONSE HOOK" Style="{StaticResource SectionHeaderText}" />
-                            <CheckBox Content="Echo Cancellation (AEC)" Style="{StaticResource CockpitSwitch}" IsChecked="{Binding EchoCancellationEnabled, Mode=TwoWay}" />
+                            <ProgressBar Maximum="10000" Value="{Binding PcmBufferedMs, Mode=OneWay}" Height="6" Foreground="{StaticResource AccentCyanBrush}" Background="#1B2530" Margin="0,0,0,5" />
+                            <TextBlock Text="{Binding AudioReArmLabel}" FontFamily="{StaticResource MonoFont}" FontSize="9.5" Foreground="{StaticResource AccentAmberBrush}" />
+                            <CheckBox Content="Echo Cancellation (AEC)" Style="{StaticResource CockpitSwitch}" IsChecked="{Binding EchoCancellationEnabled, Mode=TwoWay}" Margin="0,4,0,0" />
                             <CheckBox Content="Noise Suppression" Style="{StaticResource CockpitSwitch}" IsChecked="{Binding NoiseSuppressionEnabled, Mode=TwoWay}" />
-                            <TextBlock Text="Hollywood Voice Output Hook: Standby (Phase 3)" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,6,0,0" />
                         </StackPanel>
                     </Border>
 
                     <Border Style="{StaticResource DeckCard}" Margin="0">
                         <StackPanel>
                             <TextBlock Text="RECOGNIZED COMMANDS / TRANSCRIPT" Style="{StaticResource SectionHeaderText}" />
-                            <TextBlock Text="Say: 'tilt up', 'tilt down', 'level', 'infrared mode', 'color mode', 'desk profile', 'room profile', 'scan profile', 'take snapshot'"
-                                       FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,6" />
-                            <ListBox ItemsSource="{Binding SpeechTranscripts}" Height="120" Background="#0B0E12"
+                            <ListBox ItemsSource="{Binding SpeechTranscripts}" Height="110" Background="#0B0E12"
                                      BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1"
                                      Foreground="{StaticResource AccentCyanBrush}" FontFamily="{StaticResource MonoFont}" FontSize="9.5" />
                         </StackPanel>

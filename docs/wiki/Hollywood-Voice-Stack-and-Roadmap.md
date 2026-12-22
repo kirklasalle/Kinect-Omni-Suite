@@ -1,13 +1,15 @@
-# Hollywood-Grade Voice Stack & Roadmap
+# Hollywood-Grade Voice Stack (`v1.1.0` — Shipped!) & Roadmap
 
-Option 3 (`LocalAiWhisperPcm` — `16 kHz / 16-bit / Mono` ring buffer) is active by default so we can plug in the ultimate voice stack cleanly via `ws://127.0.0.1:8181/ws/audio-pcm` and `IVoiceResponseEngine`:
+**Local Speed King** (`Parakeet TDT 0.6B v3 int8 ONNX` ASR + `Kokoro-82M v1.0 ONNX` TTS) is shipped as the **default active voice engine** via `companions/hollywood-voice/voice_daemon.py` (`http://127.0.0.1:8182`), with **all 4 tiers hot-swappable** inside Workspace 5, full local Ollama (`llama3.2:3b`) conversation, direct Kinect command routing, echo-guard muting, and graceful Windows SAPI fallback:
 
-| Stack Tier | ASR (Listen) | TTS (Speak) | Latency / Quality | Best Fit |
+| Stack Tier | Enum Value | ASR (Listen) | TTS (Speak) | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **Local Speed King** | NVIDIA Parakeet TDT 0.6B v3 (`sherpa-onnx` / `speaches`) | Kokoro-82M (`kokoro-fastapi`) | ~100–150 ms total, zero silence hallucinations, ~2 GB VRAM | 100% private, blazing fast on desktop |
-| **Local Voice Cloning** | Parakeet TDT 0.6B v3 | Chatterbox Turbo | ~165 ms TTFB, 3-second zero-shot cloning | Custom character / Jarvis voice locally |
-| **Cloud Cinema Grade** | Parakeet / Deepgram | ElevenLabs Flash v2.5 or Cartesia Sonic | ~75–100 ms API, unmatched emotional polish | Absolute Hollywood realism |
-| **End-to-End Native** | Gemini Live API | Gemini Live API | Real-time bidirectional voice + vision | Multimodal conversational agent |
+| **Local Speed King *(DEFAULT)*** | `LocalSpeedKing` | NVIDIA Parakeet TDT 0.6B v3 (`sherpa-onnx` int8) | **Kokoro-82M v1.0** (`kokoro-onnx`) | **Installed & Active Default** |
+| **Local Voice Cloning** | `LocalVoiceCloning` | Parakeet TDT 0.6B v3 | Chatterbox Turbo (`127.0.0.1:8880`) | Hot-swappable |
+| **Cloud Cinema Grade** | `CloudCinema` | Parakeet TDT 0.6B v3 | ElevenLabs Flash v2.5 / Cartesia Sonic | Hot-swappable (in-memory API key) |
+| **End-to-End Native** | `GeminiLiveNative` | Gemini Live API | Gemini Live API | Hot-swappable (in-memory API key) |
+
+Run one-time installer: `powershell -ExecutionPolicy Bypass -File companions\hollywood-voice\setup_hollywood_voice.ps1`
 
 ## Phase 4 (`v1.0.0`) — Shipped!
 - Smart Desk Companion (Idea C) with `TooNear` (<40 cm) false-lock guard & discrete sit↔stand tilt

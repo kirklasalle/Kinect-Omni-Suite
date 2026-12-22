@@ -8,7 +8,7 @@ using KinectCore.Models;
 namespace KinectBridge.Services
 {
     /// <summary>
-    /// JSON-RPC 2.0 handler implementing MCP Streamable HTTP (POST /mcp) with 10 discrete tools,
+    /// JSON-RPC 2.0 handler implementing MCP Streamable HTTP (POST /mcp) with 11 discrete tools,
     /// 4 read-only resources, and strict enforcement of all 4 cockpit privacy guardrails.
     /// Golden Rule: never streams 30 FPS frames or continuous PCM through MCP JSON-RPC.
     /// </summary>
@@ -66,7 +66,7 @@ namespace KinectBridge.Services
                         { "serverInfo", new Dictionary<string, object>
                             {
                                 { "name", "kinect-omni-suite" },
-                                { "version", "1.0.0" }
+                                { "version", "1.1.0" }
                             }
                         }
                     });
@@ -172,6 +172,15 @@ namespace KinectBridge.Services
                     object sentryRes = this.server.ExecuteSentryAction(sentryAction);
                     this.server.RecordAudit(caller, "MCP", name, true, sentryAction);
                     return this.ToolTextResult(id, sentryRes);
+
+                case "kinect_speak":
+                    if (!cfg.AllowAudioTranscripts) return this.DenyTool(id, caller, name, "Audio/speech scope is OFF in Bridge & Agent Hub.");
+                    string speakText = GetString(args, "text", string.Empty);
+                    string speakVoice = GetString(args, "voice", string.Empty);
+                    if (string.IsNullOrWhiteSpace(speakText)) return this.ToolErrorResult(id, "Parameter 'text' is required.");
+                    object speakRes = this.server.ExecuteVoiceSpeak(speakText, speakVoice);
+                    this.server.RecordAudit(caller, "MCP", name, true, "Spoke " + speakText.Length + " chars");
+                    return this.ToolTextResult(id, speakRes);
 
                 default:
                     return this.ToolErrorResult(id, "Unknown tool: " + name);
@@ -295,7 +304,8 @@ namespace KinectBridge.Services
                 ToolDef("kinect_set_profile", "Switches setup profile (desk, full_room, handheld_scan). Requires Hardware Control scope.", new { profile = new { type = "string", @enum = new[] { "desk", "full_room", "handheld_scan" } } }),
                 ToolDef("kinect_set_tilt", "Queues motorized tilt (-27 to +27 deg) via 1350ms rate-limited motor worker. Requires Hardware Control scope.", new { angle_deg = new { type = "integer" } }),
                 ToolDef("kinect_fusion_control", "Controls Kinect Fusion 3D scan (start, pause, reset, export_mesh) with format ply|obj|stl. Requires Hardware Control scope.", new { action = new { type = "string" }, format = new { type = "string" } }),
-                ToolDef("kinect_sentry_control", "Controls or queries Night-Vision Spatial Sentry (status, list_events require Telemetry; arm, disarm require Hardware Control).", new { action = new { type = "string", @enum = new[] { "arm", "disarm", "status", "list_events" } } })
+                ToolDef("kinect_sentry_control", "Controls or queries Night-Vision Spatial Sentry (status, list_events require Telemetry; arm, disarm require Hardware Control).", new { action = new { type = "string", @enum = new[] { "arm", "disarm", "status", "list_events" } } }),
+                ToolDef("kinect_speak", "Speaks text through the active Hollywood Voice Stack tier (default Local Speed King Kokoro-82M, graceful SAPI fallback). Requires Audio scope.", new { text = new { type = "string" }, voice = new { type = "string" } })
             };
         }
 
