@@ -52,6 +52,7 @@ namespace KinectCore.Tests
             RunTest("CameraInspector_BuildsWorkspaceUtilizationMatrixForRgbVsKinect", TestCameraInspectorMatrix);
             RunTest("CameraInspector_AuditReportAndJsonExport", TestCameraInspectorAuditExport);
             RunTest("KinectBridge_DevicesApiAndMcpTool13InspectCameras", TestBridgeDevicesAndMcp13);
+            RunTest("DiagnosticTraceLogger_WritesStructuredLogAndExceptions", TestDiagnosticTraceLogger);
 
             Console.WriteLine();
             Console.WriteLine("RESULTS: {0} passed, {1} failed", passed, failed);
@@ -182,6 +183,7 @@ namespace KinectCore.Tests
                     engine.AudioResetRequired += (s, e) => audioResetFired = true;
 
                     engine.Start(autoFallbackToDemo: true);
+                    engine.SetDemoMode(true); // Deterministic even when a physical Kinect is plugged in
                     Thread.Sleep(260);
                     Assert(colorSeen && depthSeen, "Demo Sim must produce both color and depth frames.");
 
@@ -726,6 +728,28 @@ namespace KinectCore.Tests
                 string denied = PostJson("http://127.0.0.1:18186/mcp",
                     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"kinect_inspect_cameras\",\"arguments\":{\"action\":\"select\",\"device_id\":\"demo://synthetic-kinect-v1\"}}}", null);
                 Assert(denied.Contains("PERMISSION_DENIED"), "kinect_inspect_cameras select must require Hardware Control scope.");
+            }
+        }
+
+        private static void TestDiagnosticTraceLogger()
+        {
+            string tempLogs = Path.Combine(Path.GetTempPath(), "KinectTraceTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var logger = new DiagnosticTraceLogger(tempLogs);
+                logger.WriteStartupBanner("v1.3.1-test");
+                logger.Write(EngineLogLevel.Info, "TEST", "Trace entry ok");
+                logger.LogException("TEST", "Simulated failure", new InvalidOperationException("Boom"));
+
+                Assert(File.Exists(logger.LatestLogPath), "Latest trace log must be created.");
+                string content = File.ReadAllText(logger.LatestLogPath);
+                Assert(content.Contains("v1.3.1-test") && content.Contains("Trace entry ok") && content.Contains("InvalidOperationException") && content.Contains("Boom"),
+                    "Trace log must contain banner, info line, exception type, and message.");
+                Assert(logger.GetRecentLines(10).Length >= 2, "Recent lines buffer must retain written entries.");
+            }
+            finally
+            {
+                if (Directory.Exists(tempLogs)) Directory.Delete(tempLogs, recursive: true);
             }
         }
 

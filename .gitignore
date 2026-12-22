@@ -28,5 +28,6 @@ companions/hollywood-voice/models/
 companions/super-resolution/.venv/
 companions/super-resolution/models/
 Recordings/
+Logs/
 __pycache__/
 *.pyc

@@ -66,7 +66,7 @@ namespace KinectBridge.Services
                         { "serverInfo", new Dictionary<string, object>
                             {
                                 { "name", "kinect-omni-suite" },
-                                { "version", "1.3.0" }
+                                { "version", "1.3.1" }
                             }
                         }
                     });

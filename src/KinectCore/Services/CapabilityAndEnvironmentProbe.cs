@@ -35,21 +35,31 @@ namespace KinectCore.Services
             caps.MinElevationAngle = sensor.MinElevationAngle;
             caps.MaxElevationAngle = sensor.MaxElevationAngle;
 
+            // Check UniqueKinectId for Xbox 360 camera PID (PID_02AE) which does NOT support Near Mode.
+            bool looksLikeXbox360 = caps.UniqueKinectId.IndexOf("PID_02AE", StringComparison.OrdinalIgnoreCase) >= 0;
+
             // Probe Near Mode support (commercial Kinect for Windows v1 only).
             try
             {
-                DepthRange original = sensor.DepthStream.Range;
-                caps.SupportsNearMode = original == DepthRange.Near;
-                if (!caps.SupportsNearMode && sensor.DepthStream.IsEnabled)
+                if (looksLikeXbox360)
                 {
-                    sensor.DepthStream.Range = DepthRange.Near;
-                    caps.SupportsNearMode = true;
-                    sensor.DepthStream.Range = original;
+                    caps.SupportsNearMode = false;
                 }
-                else if (!sensor.DepthStream.IsEnabled)
+                else if (sensor.IsRunning && sensor.DepthStream.IsEnabled)
                 {
-                    // Assume Near Mode supported on K4W v1; verified upon first stream enable.
-                    caps.SupportsNearMode = true;
+                    DepthRange original = sensor.DepthStream.Range;
+                    caps.SupportsNearMode = original == DepthRange.Near;
+                    if (!caps.SupportsNearMode)
+                    {
+                        sensor.DepthStream.Range = DepthRange.Near;
+                        caps.SupportsNearMode = true;
+                        sensor.DepthStream.Range = original;
+                    }
+                }
+                else
+                {
+                    // Commercial K4W v1: verified once sensor is running.
+                    caps.SupportsNearMode = !looksLikeXbox360;
                 }
             }
             catch (InvalidOperationException)
@@ -60,9 +70,16 @@ namespace KinectCore.Services
             // Probe IR emitter toggle support.
             try
             {
-                bool current = sensor.ForceInfraredEmitterOff;
-                sensor.ForceInfraredEmitterOff = current;
-                caps.SupportsInfraredEmitterToggle = true;
+                if (sensor.IsRunning)
+                {
+                    bool current = sensor.ForceInfraredEmitterOff;
+                    sensor.ForceInfraredEmitterOff = current;
+                    caps.SupportsInfraredEmitterToggle = true;
+                }
+                else
+                {
+                    caps.SupportsInfraredEmitterToggle = !looksLikeXbox360;
+                }
             }
             catch (InvalidOperationException)
             {
@@ -73,16 +90,24 @@ namespace KinectCore.Services
             try
             {
                 var settings = sensor.ColorStream.CameraSettings;
-                caps.SupportsCameraSettings = settings != null;
+                if (settings != null && sensor.IsRunning && !looksLikeXbox360)
+                {
+                    var _ = settings.Brightness;
+                    caps.SupportsCameraSettings = true;
+                }
+                else
+                {
+                    caps.SupportsCameraSettings = false;
+                }
             }
             catch (InvalidOperationException)
             {
                 caps.SupportsCameraSettings = false;
             }
 
-            caps.SensorModelName = (caps.SupportsNearMode || caps.SupportsCameraSettings)
+            caps.SensorModelName = (!looksLikeXbox360 && (caps.SupportsNearMode || caps.SupportsCameraSettings))
                 ? "Kinect for Windows v1 (Commercial)"
-                : "Kinect for Xbox 360";
+                : "Kinect for Xbox 360 (v1)";
 
             return caps;
         }

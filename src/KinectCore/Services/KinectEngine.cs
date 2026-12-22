@@ -33,6 +33,9 @@ namespace KinectCore.Services
         private string activeDeviceId = string.Empty;
         private CameraDeviceProfile activeDeviceProfile;
         private bool isWebcamMode;
+        private bool firstColorLogged;
+        private bool firstDepthLogged;
+        private bool firstSkeletonLogged;
         private readonly FpsCounter colorFpsCounter = new FpsCounter();
         private readonly FpsCounter depthFpsCounter = new FpsCounter();
         private readonly FpsCounter skeletonFpsCounter = new FpsCounter();
@@ -327,7 +330,7 @@ namespace KinectCore.Services
                 this.started = true;
             }
 
-            this.Log(EngineLogLevel.Info, "CORE", "KinectCore v1.3 started. Speech runtimes: " + this.capabilities.InstalledSpeechSummary);
+            this.Log(EngineLogLevel.Info, "CORE", "KinectCore v1.3.1 started. Speech runtimes: " + this.capabilities.InstalledSpeechSummary);
 
             try
             {
@@ -815,12 +818,55 @@ namespace KinectCore.Services
 
             try
             {
+                this.firstColorLogged = false;
+                this.firstDepthLogged = false;
+                this.firstSkeletonLogged = false;
+                this.Log(EngineLogLevel.Info, "SENSOR", string.Format("Attaching Kinect UniqueId='{0}' ConnId='{1}' Status={2}", sensor.UniqueKinectId, sensor.DeviceConnectionId, sensor.Status));
+
+                // Configure streams BEFORE Start(), forcing DepthRange.Default while stopped!
+                // SDK v1.8 caches DepthRange.Near on Xbox 360 (PID_02AE) and throws on sensor.Start().
                 this.ApplyLiveStreamConfiguration(forceAudioResetCheck: false);
                 sensor.ColorFrameReady += this.OnLiveColorFrameReady;
                 sensor.DepthFrameReady += this.OnLiveDepthFrameReady;
                 sensor.SkeletonFrameReady += this.OnLiveSkeletonFrameReady;
                 sensor.AllFramesReady += this.OnLiveAllFramesReady;
-                sensor.Start();
+
+                try
+                {
+                    sensor.Start();
+                }
+                catch (InvalidOperationException startEx)
+                {
+                    this.Log(EngineLogLevel.Warning, "SENSOR", "sensor.Start() rejected initial config (" + startEx.Message + ") — retrying with DepthRange.Default & NearRange=false.");
+                    try { sensor.DepthStream.Range = DepthRange.Default; } catch { }
+                    try { sensor.SkeletonStream.EnableTrackingInNearRange = false; } catch { }
+                    lock (this.stateLock) { this.nearModeEnabled = false; }
+                    sensor.Start();
+                }
+
+                // Now that sensor.IsRunning == true, safely probe/apply requested Near Mode.
+                bool wantNear;
+                lock (this.stateLock) { wantNear = this.nearModeEnabled; }
+                if (wantNear && sensor.DepthStream.IsEnabled)
+                {
+                    try
+                    {
+                        sensor.DepthStream.Range = DepthRange.Near;
+                        this.Log(EngineLogLevel.Info, "CAP", "Near Mode (0.4–3.0 m) engaged on commercial K4W v1.");
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        lock (this.stateLock)
+                        {
+                            this.nearModeEnabled = false;
+                            this.capabilities.SupportsNearMode = false;
+                        }
+                        try { sensor.DepthStream.Range = DepthRange.Default; } catch { }
+                        try { sensor.SkeletonStream.EnableTrackingInNearRange = false; } catch { }
+                        this.Log(EngineLogLevel.Warning, "CAP", "Near Mode not supported on Kinect for Xbox 360 — running live in Default Range (0.8–4.0 m).");
+                    }
+                }
+
                 this.audioSpeechService.Attach(sensor);
                 if (this.activeWorkspaceIndex == 4) this.backgroundRemovalService.Attach(sensor);
                 if (this.activeWorkspaceIndex == 6) this.adaptiveInteractionService.Attach(sensor);
@@ -832,19 +878,22 @@ namespace KinectCore.Services
                 lock (this.stateLock)
                 {
                     this.capabilities = probed;
+                    if (!probed.SupportsNearMode) this.nearModeEnabled = false;
                 }
 
                 this.tiltController.ConfigureBounds(probed.MinElevationAngle, probed.MaxElevationAngle, currentTilt);
                 this.ReadLiveCameraSettings(sensor);
                 this.CapabilitiesChanged?.Invoke(this, probed.Clone());
                 this.SetConnectionState(SensorConnectionState.Connected, "Live: " + probed.SensorModelName);
-                this.Log(EngineLogLevel.Info, "SENSOR", "Connected to " + probed.SensorModelName + " (" + probed.UniqueKinectId + ")");
+                this.Log(EngineLogLevel.Info, "SENSOR", string.Format("LIVE CONNECTED: {0} | Id='{1}' | Tilt={2}° | Near={3} | IR-Toggle={4} | ProCam={5}",
+                    probed.SensorModelName, probed.UniqueKinectId, currentTilt, probed.SupportsNearMode, probed.SupportsInfraredEmitterToggle, probed.SupportsCameraSettings));
                 return true;
             }
             catch (IOException ex)
             {
                 this.DetachLiveSensor();
                 this.SetConnectionState(SensorConnectionState.AppConflict, "Sensor is in use by another app (IOException).");
+                DiagnosticTraceLogger.Instance.LogException("SENSOR", "App conflict attaching Kinect", ex);
                 this.Log(EngineLogLevel.Fault, "SENSOR", "App conflict: " + ex.Message);
                 return false;
             }
@@ -852,6 +901,7 @@ namespace KinectCore.Services
             {
                 this.DetachLiveSensor();
                 this.SetConnectionState(SensorConnectionState.Error, "Sensor start failed: " + ex.Message);
+                DiagnosticTraceLogger.Instance.LogException("SENSOR", "Failed to start Kinect", ex);
                 this.Log(EngineLogLevel.Fault, "SENSOR", "Failed to start Kinect: " + ex.Message);
                 return false;
             }
@@ -955,17 +1005,26 @@ namespace KinectCore.Services
                     : DepthImageFormat.Resolution640x480Fps30;
                 sensor.DepthStream.Enable(fmt);
 
-                try
+                if (sensor.IsRunning)
                 {
-                    sensor.DepthStream.Range = near ? DepthRange.Near : DepthRange.Default;
-                }
-                catch (InvalidOperationException)
-                {
-                    lock (this.stateLock)
+                    try
                     {
-                        this.nearModeEnabled = false;
-                        this.capabilities.SupportsNearMode = false;
+                        sensor.DepthStream.Range = near ? DepthRange.Near : DepthRange.Default;
                     }
+                    catch (InvalidOperationException)
+                    {
+                        lock (this.stateLock)
+                        {
+                            this.nearModeEnabled = false;
+                            this.capabilities.SupportsNearMode = false;
+                        }
+                        this.Log(EngineLogLevel.Warning, "CAP", "Near Mode not supported on this sensor — using Default Range.");
+                    }
+                }
+                else
+                {
+                    // Never set DepthRange.Near before sensor.Start() — crashes Xbox 360 (PID_02AE).
+                    sensor.DepthStream.Range = DepthRange.Default;
                 }
             }
             catch (InvalidOperationException ex)
@@ -1006,7 +1065,14 @@ namespace KinectCore.Services
                         sensor.SkeletonStream.TrackingMode = seated
                             ? SkeletonTrackingMode.Seated
                             : SkeletonTrackingMode.Default;
-                        sensor.SkeletonStream.EnableTrackingInNearRange = true;
+                        if (sensor.IsRunning && this.capabilities.SupportsNearMode)
+                        {
+                            sensor.SkeletonStream.EnableTrackingInNearRange = true;
+                        }
+                        else if (!sensor.IsRunning)
+                        {
+                            sensor.SkeletonStream.EnableTrackingInNearRange = false;
+                        }
                     }
                     else if (wasEnabled)
                     {
@@ -1174,6 +1240,11 @@ namespace KinectCore.Services
                 }
 
                 this.colorFpsCounter.Tick();
+                if (!this.firstColorLogged)
+                {
+                    this.firstColorLogged = true;
+                    this.Log(EngineLogLevel.Info, "STREAM", string.Format("FIRST COLOR FRAME received ({0}x{1}, IR={2})", w, h, isIr));
+                }
 
                 var videoFrame = new VideoFrameBuffer
                 {
@@ -1221,6 +1292,11 @@ namespace KinectCore.Services
                     this.liveDepthBgra);
 
                 this.depthFpsCounter.Tick();
+                if (!this.firstDepthLogged)
+                {
+                    this.firstDepthLogged = true;
+                    this.Log(EngineLogLevel.Info, "STREAM", string.Format("FIRST DEPTH FRAME received ({0}x{1}, {2}-{3} mm)", w, h, minMm, maxMm));
+                }
 
                 var depthFrame = new DepthFrameBuffer
                 {
@@ -1259,6 +1335,11 @@ namespace KinectCore.Services
                 if (frame != null)
                 {
                     this.skeletonFpsCounter.Tick();
+                    if (!this.firstSkeletonLogged)
+                    {
+                        this.firstSkeletonLogged = true;
+                        this.Log(EngineLogLevel.Info, "STREAM", "FIRST SKELETON FRAME received.");
+                    }
                 }
             }
         }
@@ -1343,6 +1424,11 @@ namespace KinectCore.Services
             if (depthFrame != null)
             {
                 this.depthFpsCounter.Tick();
+                if (!this.firstDepthLogged)
+                {
+                    this.firstDepthLogged = true;
+                    this.Log(EngineLogLevel.Info, "STREAM", string.Format("FIRST DEPTH FRAME [SIM] ({0}x{1}, {2}-{3} mm)", depthFrame.Width, depthFrame.Height, depthFrame.MinDepthMm, depthFrame.MaxDepthMm));
+                }
                 lock (this.stateLock)
                 {
                     this.latestDepthFrame = depthFrame;
@@ -1374,6 +1460,11 @@ namespace KinectCore.Services
                 }
 
                 this.colorFpsCounter.Tick();
+                if (!this.firstColorLogged)
+                {
+                    this.firstColorLogged = true;
+                    this.Log(EngineLogLevel.Info, "STREAM", string.Format("FIRST COLOR FRAME [SIM] ({0}x{1}, IR={2})", colorFrame.Width, colorFrame.Height, colorFrame.IsInfrared));
+                }
                 if (this.skeletonEnabled)
                 {
                     this.skeletonFpsCounter.Tick();
@@ -1530,6 +1621,7 @@ namespace KinectCore.Services
 
         private void Log(EngineLogLevel level, string category, string message)
         {
+            DiagnosticTraceLogger.Instance.Write(level, category, message);
             this.LogEmitted?.Invoke(this, new EngineLogEntry
             {
                 Timestamp = DateTime.Now,

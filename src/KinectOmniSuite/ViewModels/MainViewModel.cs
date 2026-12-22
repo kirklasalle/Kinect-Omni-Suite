@@ -132,7 +132,7 @@ namespace KinectOmniSuite.ViewModels
         private string rulerCoordText = "X: --  Y: --  Z: -- m";
         private string rulerPlayerText = "NONE";
         private string rulerStatusText = "HOVER DEPTH VIEW";
-        private string latestLogText = "[READY] Kinect Omni-Suite v1.3 initialized.";
+        private string latestLogText = "[READY] Kinect Omni-Suite v1.3.1 initialized.";
         private bool audioResetFlash;
 
         // Universal Camera Selector & World-Class Device Inspector (v1.3)
@@ -251,6 +251,16 @@ namespace KinectOmniSuite.ViewModels
             this.SetTiltPresetCommand = new RelayCommand(p => this.TiltSliderValue = Convert.ToInt32(p));
             this.CaptureSnapshotCommand = new RelayCommand(this.CaptureSnapshot);
             this.ToggleDeckCommand = new RelayCommand(() => this.IsDeckExpanded = !this.IsDeckExpanded);
+            this.OpenLogsCommand = new RelayCommand(() =>
+            {
+                try
+                {
+                    string logFile = DiagnosticTraceLogger.Instance.LatestLogPath;
+                    if (File.Exists(logFile)) System.Diagnostics.Process.Start("notepad.exe", logFile);
+                    else if (Directory.Exists(DiagnosticTraceLogger.Instance.LogsDirectory)) System.Diagnostics.Process.Start("explorer.exe", DiagnosticTraceLogger.Instance.LogsDirectory);
+                }
+                catch (Exception ex) { this.LatestLogText = "[LOG] Could not open log file: " + ex.Message; }
+            });
             this.ToggleInspectorCommand = new RelayCommand(() => this.IsInspectorExpanded = !this.IsInspectorExpanded);
             this.RefreshCameraDevicesCommand = new RelayCommand(() => this.engine.RefreshCameraDevices());
             this.ExportDeviceAuditCommand = new RelayCommand(() =>
@@ -444,6 +454,7 @@ namespace KinectOmniSuite.ViewModels
         public ICommand SetTiltPresetCommand { get; }
         public ICommand CaptureSnapshotCommand { get; }
         public ICommand ToggleDeckCommand { get; }
+        public ICommand OpenLogsCommand { get; }
         public ICommand ToggleInspectorCommand { get; }
         public ICommand RefreshCameraDevicesCommand { get; }
         public ICommand ExportDeviceAuditCommand { get; }
@@ -1201,6 +1212,11 @@ namespace KinectOmniSuite.ViewModels
             this.SupportsNearMode = caps.SupportsNearMode;
             this.SupportsIrToggle = caps.SupportsInfraredEmitterToggle;
             this.SupportsCameraSettings = caps.SupportsCameraSettings;
+            if (!caps.SupportsNearMode && this.nearModeEnabled)
+            {
+                this.nearModeEnabled = false;
+                this.OnPropertyChanged(nameof(this.NearModeEnabled));
+            }
         }
 
         private void OnEngineLogEmitted(object sender, EngineLogEntry entry)
@@ -1211,7 +1227,7 @@ namespace KinectOmniSuite.ViewModels
             {
                 this.LatestLogText = line;
                 this.EventLogs.Insert(0, line);
-                while (this.EventLogs.Count > 50)
+                while (this.EventLogs.Count > 250)
                 {
                     this.EventLogs.RemoveAt(this.EventLogs.Count - 1);
                 }
