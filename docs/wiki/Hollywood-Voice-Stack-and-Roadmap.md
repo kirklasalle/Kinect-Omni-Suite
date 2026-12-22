@@ -27,3 +27,7 @@ Run one-time installer: `powershell -ExecutionPolicy Bypass -File companions\hol
 | **`KinectBackend.OrbbecAzure`** | Azure Kinect DK / Orbbec Femto Bolt | Modern ToF depth, 4K RGB, 32-joint body tracking |
 
 *Note:* SDK v1.8 and v2.0 both define `Microsoft.Kinect.dll` with colliding namespaces—splitting into dedicated backend assemblies isolates them cleanly.
+
+## Phase 6 (`v3.0.0`) — Mobile Sensor Nodes & 3D Gaussian Splatting (3DGS)
+- **Phone Camera Bridge / Native Mobile App:** Leverage high-ISO low-light phone cameras, gyro/IMUs, iOS Pro LiDAR, and Android ARCore Depth API streamed wirelessly over Wi-Fi / WebRTC into `KinectBridge`.
+- **3D Gaussian Splatting (Workspace 3):** Export posed RGB frames + camera intrinsics (`COLMAP` / `transforms.json` for `gsplat` / `Nerfstudio` / `Brush`) alongside Kinect Fusion voxel meshes for photorealistic lighting, reflections, and handheld walk-arounds.

@@ -61,6 +61,13 @@ namespace KinectCore.Services
         private volatile bool reading;
         private bool disposed;
 
+        // Standard Windows PC Microphone fallback (winmm waveIn 16 kHz / 16-bit / Mono)
+        private IntPtr waveInHandle = IntPtr.Zero;
+        private System.Runtime.InteropServices.GCHandle[] waveHdrHandles;
+        private System.Runtime.InteropServices.GCHandle[] waveBufHandles;
+        private WaveInDelegate waveCallback;
+        private volatile bool pcMicRunning;
+
         private ISpeechProvider activeProvider;
         private SpeechRuntimeOption activeRuntime = SpeechRuntimeOption.LocalAiWhisperPcm;
         private double simPhase;
@@ -157,11 +164,164 @@ namespace KinectCore.Services
         public void Detach()
         {
             this.StopCapture();
+            this.DetachStandardMicrophone();
             lock (this.syncLock)
             {
                 this.sensor = null;
             }
         }
+
+        /// <summary>
+        /// Attaches any standard Windows PC microphone (16 kHz / 16-bit / Mono) so Workspace 5
+        /// and the Hollywood Voice Stack work seamlessly with ordinary RGB webcams.
+        /// </summary>
+        public bool AttachStandardMicrophone(int deviceIndex = 0)
+        {
+            this.DetachStandardMicrophone();
+            try
+            {
+                if (waveInGetNumDevs() == 0) return false;
+                var fmt = new WAVEFORMATEX
+                {
+                    wFormatTag = 1, // PCM
+                    nChannels = 1,
+                    nSamplesPerSec = SampleRate,
+                    wBitsPerSample = 16,
+                    nBlockAlign = 2,
+                    nAvgBytesPerSec = SampleRate * 2,
+                    cbSize = 0
+                };
+                this.waveCallback = this.OnWaveInCallback;
+                uint hr = waveInOpen(out this.waveInHandle, (uint)deviceIndex, ref fmt, this.waveCallback, IntPtr.Zero, 0x00030000); // CALLBACK_FUNCTION
+                if (hr != 0 || this.waveInHandle == IntPtr.Zero) return false;
+
+                const int bufCount = 4;
+                const int bufSize = 1600; // 50 ms
+                this.waveHdrHandles = new System.Runtime.InteropServices.GCHandle[bufCount];
+                this.waveBufHandles = new System.Runtime.InteropServices.GCHandle[bufCount];
+                int hdrSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(WAVEHDR));
+
+                for (int i = 0; i < bufCount; i++)
+                {
+                    byte[] pcm = new byte[bufSize];
+                    var bh = System.Runtime.InteropServices.GCHandle.Alloc(pcm, System.Runtime.InteropServices.GCHandleType.Pinned);
+                    var hdr = new WAVEHDR { lpData = bh.AddrOfPinnedObject(), dwBufferLength = (uint)bufSize };
+                    var hh = System.Runtime.InteropServices.GCHandle.Alloc(hdr, System.Runtime.InteropServices.GCHandleType.Pinned);
+                    this.waveBufHandles[i] = bh;
+                    this.waveHdrHandles[i] = hh;
+                    waveInPrepareHeader(this.waveInHandle, hh.AddrOfPinnedObject(), (uint)hdrSize);
+                    waveInAddBuffer(this.waveInHandle, hh.AddrOfPinnedObject(), (uint)hdrSize);
+                }
+
+                this.pcMicRunning = true;
+                waveInStart(this.waveInHandle);
+                lock (this.syncLock)
+                {
+                    this.activeRuntimeStatus = "Standard PC Mic active (16 kHz PCM → Hollywood Voice)";
+                }
+                this.LogMessage?.Invoke("Standard Windows PC microphone attached (no directional angle cone).");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                this.LogMessage?.Invoke("PC mic attach failed: " + ex.Message);
+                this.DetachStandardMicrophone();
+                return false;
+            }
+        }
+
+        public void DetachStandardMicrophone()
+        {
+            this.pcMicRunning = false;
+            IntPtr h = this.waveInHandle;
+            this.waveInHandle = IntPtr.Zero;
+            if (h != IntPtr.Zero)
+            {
+                try { waveInStop(h); waveInReset(h); } catch { }
+                if (this.waveHdrHandles != null)
+                {
+                    int hdrSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(WAVEHDR));
+                    foreach (var hh in this.waveHdrHandles)
+                    {
+                        if (hh.IsAllocated)
+                        {
+                            try { waveInUnprepareHeader(h, hh.AddrOfPinnedObject(), (uint)hdrSize); } catch { }
+                            hh.Free();
+                        }
+                    }
+                    this.waveHdrHandles = null;
+                }
+                if (this.waveBufHandles != null)
+                {
+                    foreach (var bh in this.waveBufHandles) { if (bh.IsAllocated) bh.Free(); }
+                    this.waveBufHandles = null;
+                }
+                try { waveInClose(h); } catch { }
+            }
+        }
+
+        private void OnWaveInCallback(IntPtr hwi, uint uMsg, IntPtr dwInstance, IntPtr dwParam1, IntPtr dwParam2)
+        {
+            if (uMsg != 0x3C0 || !this.pcMicRunning || this.waveInHandle == IntPtr.Zero) return; // WIM_DATA
+            try
+            {
+                var hdr = (WAVEHDR)System.Runtime.InteropServices.Marshal.PtrToStructure(dwParam1, typeof(WAVEHDR));
+                int bytes = (int)hdr.dwBytesRecorded;
+                if (bytes > 0)
+                {
+                    byte[] pcm = new byte[bytes];
+                    System.Runtime.InteropServices.Marshal.Copy(hdr.lpData, pcm, 0, bytes);
+                    this.AppendPcmToRingBuffer(pcm, bytes);
+
+                    int samples = bytes / 2;
+                    double sumSq = 0;
+                    var wf = new float[128];
+                    int stride = Math.Max(1, samples / wf.Length);
+                    for (int i = 0; i < samples; i++)
+                    {
+                        short v = BitConverter.ToInt16(pcm, i * 2);
+                        double norm = v / 32768.0;
+                        sumSq += norm * norm;
+                        int wi = i / stride;
+                        if (wi < wf.Length) wf[wi] = (float)norm;
+                    }
+                    double rms = Math.Sqrt(sumSq / Math.Max(1, samples));
+                    lock (this.syncLock)
+                    {
+                        this.beamAngleDeg = 0;
+                        this.sourceAngleDeg = 0;
+                        this.sourceConfidence = 0;
+                        this.rmsLevel = Math.Min(1.0, rms * 3.5);
+                        this.vadActive = this.rmsLevel > 0.14;
+                        this.latestWaveform = wf;
+                    }
+                    this.TelemetryUpdated?.Invoke(this, this.BuildTelemetry());
+                }
+                if (this.pcMicRunning && this.waveInHandle != IntPtr.Zero)
+                {
+                    waveInAddBuffer(this.waveInHandle, dwParam1, (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(WAVEHDR)));
+                }
+            }
+            catch { }
+        }
+
+        private delegate void WaveInDelegate(IntPtr hwi, uint uMsg, IntPtr dwInstance, IntPtr dwParam1, IntPtr dwParam2);
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct WAVEFORMATEX { public ushort wFormatTag, nChannels; public uint nSamplesPerSec, nAvgBytesPerSec; public ushort nBlockAlign, wBitsPerSample, cbSize; }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct WAVEHDR { public IntPtr lpData; public uint dwBufferLength, dwBytesRecorded; public IntPtr dwUser; public uint dwFlags, dwLoops; public IntPtr lpNext, reserved; }
+
+        [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint waveInGetNumDevs();
+        [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint waveInOpen(out IntPtr phwi, uint uDeviceID, ref WAVEFORMATEX pwfx, WaveInDelegate dwCallback, IntPtr dwInstance, uint fdwOpen);
+        [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint waveInPrepareHeader(IntPtr hwi, IntPtr pwh, uint cbwh);
+        [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint waveInUnprepareHeader(IntPtr hwi, IntPtr pwh, uint cbwh);
+        [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint waveInAddBuffer(IntPtr hwi, IntPtr pwh, uint cbwh);
+        [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint waveInStart(IntPtr hwi);
+        [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint waveInStop(IntPtr hwi);
+        [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint waveInReset(IntPtr hwi);
+        [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint waveInClose(IntPtr hwi);
 
         public void SelectSpeechRuntime(SpeechRuntimeOption option)
         {
@@ -499,6 +659,7 @@ namespace KinectCore.Services
             if (this.disposed) return;
             this.disposed = true;
             this.StopCapture();
+            this.DetachStandardMicrophone();
             this.voiceEngine.Dispose();
         }
 

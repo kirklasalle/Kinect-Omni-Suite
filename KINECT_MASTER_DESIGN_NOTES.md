@@ -1,6 +1,6 @@
 # Kinect Omni-Suite — Master Design & Architecture Notes
 
-> **Document Status:** Phases 1–4 (`v0.1.0`–`v1.0.0`), **Hollywood Voice Stack (`v1.1.0`)**, & **Super-Resolution Studio (`v1.2.0`)** Shipped — Phase 5 (`v2.0.0`) Multi-Gen Roadmap Defined (`kirklasalle/Kinect-Omni-Suite`)
+> **Document Status:** `v0.1.0`–`v1.3.0` Shipped (**Universal Camera Inspector & Any-RGB-Webcam**) — **Phase 5 (`v2.0.0`) Multi-Gen** & **Phase 6 (`v3.0.0`) Mobile Sensor Nodes + 3D Gaussian Splatting** Defined (`kirklasalle/Kinect-Omni-Suite`)
 > **Working Title:** **Kinect Omni-Suite** *(Master Kinect Desktop Powerhouse & Universal Sensor Hub)*
 > **Owner / Author:** Kirk LaSalle
 > **Date:** 2026-12-22
@@ -404,17 +404,23 @@ Because **Kinect for Windows SDK v1.8** and **SDK v2.0** both ship `Microsoft.Ki
 | **Motorized Tilt** | **Yes (`-27°..+27°`, ≥1350 ms cooldown)** | No (fixed hinge) | No (fixed mount) |
 | **USB Requirement** | USB 2.0 root port | **USB 3.0** (Intel/Renesas controller best) | USB 3.0 / USB-C |
 
+#### Phase 6 — Mobile Sensor Nodes & 3D Gaussian Splatting (`v3.0.0` — Planned)
+- **Mobile Phone App / Wireless Sensor Node:** Companion iOS/Android sender leveraging **high-ISO low-light 12–48 MP cameras**, **high-rate IMU/gyroscopes**, and **mobile depth** (iPhone Pro LiDAR / Android ARCore Depth API & ToF) streamed over Wi-Fi / WebRTC directly into `KinectBridge`.
+- **3D Gaussian Splatting (3DGS) Capture Mode (Workspace 3 Extension):** Adds posed frame + camera-intrinsic dataset export (`COLMAP` / `transforms.json` for `gsplat`, `Nerfstudio`, `Brush`) alongside Kinect Fusion voxel meshes (`.PLY` / `.OBJ` / `.STL`), combining volumetric CAD precision with photorealistic lighting, fine hair/foliage, and mobile walk-arounds.
+
 ---
 
 ## 7. Open Decisions & Next Milestones
 
 - [x] **Final App Name:** **Kinect Omni-Suite** (`kirklasalle/Kinect-Omni-Suite`)
-- [x] **Repository Setup:** Public GitHub repo, Wiki, Discussions, Releases `v0.1.0` → `v1.0.0`
+- [x] **Repository Setup:** Public GitHub repo, Wiki, Discussions, Releases `v0.1.0` → `v1.3.0`
 - [x] **Demo Sim Mode:** 30 Hz synthetic generator running automatically with no camera attached
 - [x] **OBS Video Output:** Zero-plugin OBS Browser Source (`/obs/matte`, `/obs/ir`) shipped
 - [x] **MCP Transports:** Both Streamable HTTP (`/mcp`) and stateless Python `stdio` shim shipped
 - [x] **Hollywood Voice Stack (`v1.1.0`):** Shipped **Local Speed King** (`Parakeet TDT 0.6B v3` + `Kokoro-82M ONNX`) as default, all 4 tiers hot-swappable, local Ollama conversation, 11th MCP tool `kinect_speak`, and Workspace 5 studio controls.
 - [x] **Super-Resolution & Mastering Studio (`v1.2.0`):** Workspace 9 scaling Kinect v1 `640×480@30` → 720p/1080p/2K (4:3, 16:9 Smart-Crop, 16:9 Pillarbox) across all frame types using DirectML GPU, DIS Optical-Flow temporal fusion, RCAS, and 12th MCP tool `kinect_upscale_video`.
+- [x] **Universal Camera Support & Device Inspector (`v1.3.0`):** Top-bar source selector (Kinect v1, any Windows RGB webcam/virtual/phone-bridge cam, or Demo Sim), `CameraDeviceInspector` (VID/PID, native formats, bandwidth, hardware control ranges, 9-workspace matrix, JSON export), PC mic fallback for Hollywood Voice, REST `/api/v1/devices`, and 13th MCP tool `kinect_inspect_cameras`.
+- [ ] **Optional DirectML Monocular AI Depth/Pose Sidecar:** Add Depth Anything V2 Small + MediaPipe/RTMPose ONNX so RGB-only webcams light up `AI-AUGMENTED` Workspaces 2, 4, and 7.
 - [ ] **Xbox One Kinect v2 Adapter:** Acquire USB 3.0 PC Adapter to begin live `KinectBackend.V2` validation for Phase 5 (`v2.0.0`).
 
 ---

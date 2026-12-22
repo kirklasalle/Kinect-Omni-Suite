@@ -28,6 +28,11 @@ namespace KinectCore.Services
         private readonly KinectFusionService fusionService = new KinectFusionService();
         private readonly AppliedModesService appliedModesService = new AppliedModesService();
         private readonly SuperResolutionService superResolutionService = new SuperResolutionService();
+        private readonly DirectShowWebcamSource webcamSource = new DirectShowWebcamSource();
+        private CameraSystemAuditReport latestDeviceAudit = new CameraSystemAuditReport();
+        private string activeDeviceId = string.Empty;
+        private CameraDeviceProfile activeDeviceProfile;
+        private bool isWebcamMode;
         private readonly FpsCounter colorFpsCounter = new FpsCounter();
         private readonly FpsCounter depthFpsCounter = new FpsCounter();
         private readonly FpsCounter skeletonFpsCounter = new FpsCounter();
@@ -90,6 +95,7 @@ namespace KinectCore.Services
         public event EventHandler<TelemetrySnapshot> TelemetryUpdated;
         public event EventHandler<EngineLogEntry> LogEmitted;
         public event EventHandler<SensorCapabilities> CapabilitiesChanged;
+        public event EventHandler<CameraSystemAuditReport> DeviceAuditUpdated;
 
         /// <summary>
         /// Fired whenever SkeletonStream enabled state toggles on a running sensor (SDK v1.x resets AudioStream).
@@ -118,6 +124,7 @@ namespace KinectCore.Services
             this.superResolutionService.LogMessage += msg => this.Log(EngineLogLevel.Info, "UPSCALE", msg);
             this.backgroundRemovalService.MatteFrameReady += (s, m) => this.superResolutionService.OnMatteFrame(m);
             this.appliedModesService.Desk.DiscreteTiltRequested += angle => this.tiltController.RequestAngle(angle);
+            this.webcamSource.FrameReady += this.OnWebcamFrameReady;
             this.appliedModesService.Sentry.SnapshotCallback = () =>
             {
                 string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Snapshots", "Sentry");
@@ -135,6 +142,100 @@ namespace KinectCore.Services
         public KinectFusionService Fusion => this.fusionService;
         public AppliedModesService AppliedModes => this.appliedModesService;
         public SuperResolutionService SuperRes => this.superResolutionService;
+        public CameraSystemAuditReport LatestDeviceAudit { get { lock (this.stateLock) { return this.latestDeviceAudit; } } }
+        public string ActiveDeviceId { get { lock (this.stateLock) { return this.activeDeviceId; } } }
+        public CameraDeviceProfile ActiveDeviceProfile { get { lock (this.stateLock) { return this.activeDeviceProfile; } } }
+        public bool IsWebcamMode { get { lock (this.stateLock) { return this.isWebcamMode; } } }
+
+        public CameraSystemAuditReport RefreshCameraDevices()
+        {
+            CameraSystemAuditReport report = CameraDeviceInspector.InspectAll(this.ActiveDeviceId);
+            lock (this.stateLock)
+            {
+                this.latestDeviceAudit = report;
+                if (!string.IsNullOrEmpty(this.activeDeviceId))
+                {
+                    this.activeDeviceProfile = report.Devices.Find(d => string.Equals(d.DeviceId, this.activeDeviceId, StringComparison.OrdinalIgnoreCase));
+                }
+            }
+            this.Log(EngineLogLevel.Info, "CAMERA", report.Summary);
+            this.DeviceAuditUpdated?.Invoke(this, report);
+            return report;
+        }
+
+        public bool SelectCameraDevice(string deviceId)
+        {
+            if (string.IsNullOrWhiteSpace(deviceId)) return false;
+
+            if (string.Equals(deviceId, CameraDeviceInspector.DemoDeviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                this.webcamSource.Stop();
+                this.audioSpeechService.DetachStandardMicrophone();
+                lock (this.stateLock) { this.isWebcamMode = false; this.activeDeviceId = CameraDeviceInspector.DemoDeviceId; }
+                this.SetDemoMode(true);
+                this.RefreshCameraDevices();
+                return true;
+            }
+
+            if (deviceId.StartsWith("kinect-v1://", StringComparison.OrdinalIgnoreCase))
+            {
+                this.webcamSource.Stop();
+                this.audioSpeechService.DetachStandardMicrophone();
+                this.syntheticSource.Stop();
+                lock (this.stateLock) { this.isWebcamMode = false; this.isDemoMode = false; }
+                bool ok = this.TryAttachConnectedLiveSensor();
+                if (ok)
+                {
+                    lock (this.stateLock) { this.activeDeviceId = deviceId; }
+                }
+                this.RefreshCameraDevices();
+                return ok;
+            }
+
+            // Standard RGB Webcam / Virtual Camera / Phone Bridge via DirectShow
+            this.DetachLiveSensor();
+            this.syntheticSource.Stop();
+            string err;
+            if (!this.webcamSource.Start(deviceId, out err))
+            {
+                this.Log(EngineLogLevel.Warning, "WEBCAM", "Could not start camera: " + err);
+                return false;
+            }
+
+            this.audioSpeechService.AttachStandardMicrophone(0);
+            CameraSystemAuditReport audit = CameraDeviceInspector.InspectAll(deviceId);
+            CameraDeviceProfile profile = audit.Devices.Find(d => string.Equals(d.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
+            string modelName = profile != null ? profile.FriendlyName : "Standard RGB Camera";
+
+            lock (this.stateLock)
+            {
+                this.isDemoMode = false;
+                this.isWebcamMode = true;
+                this.activeDeviceId = deviceId;
+                this.activeDeviceProfile = profile;
+                this.latestDeviceAudit = audit;
+                this.capabilities = CapabilityAndEnvironmentProbe.ProbeEnvironment();
+                this.capabilities.SensorModelName = modelName;
+                this.capabilities.SupportsNearMode = false;
+                this.capabilities.SupportsInfraredEmitterToggle = false;
+                this.capabilities.SupportsCameraSettings = profile != null && profile.Assets.SupportsManualCameraControls;
+            }
+
+            this.CapabilitiesChanged?.Invoke(this, this.Capabilities);
+            this.SetConnectionState(SensorConnectionState.Connected, "RGB Camera: " + modelName + " (No Hardware Depth)");
+            this.DeviceAuditUpdated?.Invoke(this, audit);
+            this.Log(EngineLogLevel.Info, "WEBCAM", "Switched to universal RGB camera: " + modelName);
+            return true;
+        }
+
+        private void OnWebcamFrameReady(object sender, VideoFrameBuffer frame)
+        {
+            if (frame == null) return;
+            this.colorFpsCounter.Tick();
+            lock (this.stateLock) { this.latestColorFrame = frame; }
+            this.superResolutionService.OnColorFrame(frame);
+            this.ColorFrameReady?.Invoke(this, frame);
+        }
 
         public void SetActiveWorkspace(int workspaceIndex)
         {
@@ -226,7 +327,7 @@ namespace KinectCore.Services
                 this.started = true;
             }
 
-            this.Log(EngineLogLevel.Info, "CORE", "KinectCore v1.0 started. Speech runtimes: " + this.capabilities.InstalledSpeechSummary);
+            this.Log(EngineLogLevel.Info, "CORE", "KinectCore v1.3 started. Speech runtimes: " + this.capabilities.InstalledSpeechSummary);
 
             try
             {
@@ -239,16 +340,30 @@ namespace KinectCore.Services
 
             this.accelTimer = new Timer(this.OnTelemetryPollTick, null, 250, 200);
 
-            if (!this.TryAttachConnectedLiveSensor())
+            if (this.TryAttachConnectedLiveSensor())
             {
-                if (autoFallbackToDemo)
+                var k = this.liveSensor;
+                lock (this.stateLock) { this.activeDeviceId = "kinect-v1://" + (k != null && k.UniqueKinectId != null ? k.UniqueKinectId : "0"); }
+                this.RefreshCameraDevices();
+            }
+            else
+            {
+                var report = this.RefreshCameraDevices();
+                var webcam = report.Devices.Find(d => d.Kind == CameraDeviceKind.StandardRgbWebcam || d.Kind == CameraDeviceKind.PhoneCameraBridge || d.Kind == CameraDeviceKind.VirtualCamera);
+                if (webcam != null && this.SelectCameraDevice(webcam.DeviceId))
                 {
-                    this.Log(EngineLogLevel.Warning, "SENSOR", "No physical Kinect connected. Entering Demo Sim Mode automatically.");
+                    this.Log(EngineLogLevel.Info, "WEBCAM", "No Kinect connected — auto-attached RGB camera: " + webcam.FriendlyName);
+                }
+                else if (autoFallbackToDemo)
+                {
+                    this.Log(EngineLogLevel.Warning, "SENSOR", "No physical Kinect or webcam connected. Entering Demo Sim Mode automatically.");
+                    lock (this.stateLock) { this.activeDeviceId = CameraDeviceInspector.DemoDeviceId; }
                     this.SetDemoMode(true);
+                    this.RefreshCameraDevices();
                 }
                 else
                 {
-                    this.SetConnectionState(SensorConnectionState.Disconnected, "No Kinect sensor detected. Plug in sensor or enable Demo Sim.");
+                    this.SetConnectionState(SensorConnectionState.Disconnected, "No camera detected. Connect Kinect/webcam or enable Demo Sim.");
                 }
             }
         }
@@ -1500,6 +1615,7 @@ namespace KinectCore.Services
             this.adaptiveInteractionService.Dispose();
             this.fusionService.Dispose();
             this.superResolutionService.Dispose();
+            this.webcamSource.Dispose();
             this.DetachLiveSensor();
         }
 

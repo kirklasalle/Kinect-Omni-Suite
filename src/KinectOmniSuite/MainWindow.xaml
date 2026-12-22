@@ -5,7 +5,7 @@
         xmlns:views="clr-namespace:KinectOmniSuite.Views"
         xmlns:ctrl="clr-namespace:KinectOmniSuite.Controls"
         xmlns:models="clr-namespace:KinectCore.Models;assembly=KinectCore"
-        Title="Kinect Omni-Suite — Engineering Telemetry Cockpit (v1.2)"
+        Title="Kinect Omni-Suite — Engineering Telemetry Cockpit (v1.3)"
         Width="1440" Height="880"
         MinWidth="1120" MinHeight="680"
         Background="{StaticResource CanvasBaseBrush}"
@@ -45,7 +45,7 @@
                         </Ellipse.Style>
                     </Ellipse>
                     <TextBlock Text="KINECT OMNI-SUITE" FontSize="13.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
-                    <TextBlock Text=" v1.2" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                    <TextBlock Text=" v1.3" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
                                Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Bottom" Margin="4,0,0,1" />
                 </StackPanel>
 
@@ -64,11 +64,19 @@
                                  Command="{Binding ApplyProfileCommand}" CommandParameter="{x:Static models:PhysicalSetupProfile.Handheld3DScan}" />
                 </StackPanel>
 
-                <!-- Right Status Pills -->
+                <!-- Right Status Pills + Universal Camera Source Selector -->
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <ComboBox Width="195" Style="{StaticResource CockpitComboBox}" Margin="0,0,4,0"
+                              ItemsSource="{Binding AvailableCameraDevices}"
+                              SelectedValuePath="DeviceId"
+                              DisplayMemberPath="FriendlyName"
+                              SelectedValue="{Binding SelectedCameraDeviceId, Mode=TwoWay}"
+                              ToolTip="Select live Kinect v1, any Windows RGB webcam / virtual cam, or Demo Sim" />
+                    <Button Content="↻" Style="{StaticResource CockpitButton}" Padding="7,3" Margin="0,0,10,0"
+                            Command="{Binding RefreshCameraDevicesCommand}" ToolTip="Re-scan connected cameras &amp; hardware capabilities" />
                     <CheckBox Content="{Binding SourceBadgeText}" Style="{StaticResource AmberSwitch}"
-                              IsChecked="{Binding IsDemoMode, Mode=TwoWay}" Margin="0,0,14,0"
-                              ToolTip="Toggle between Live USB Kinect and Synthetic 30 Hz Demo Sim" />
+                              IsChecked="{Binding IsDemoMode, Mode=TwoWay}" Margin="0,0,12,0"
+                              ToolTip="Toggle between Live Camera and Synthetic 30 Hz Demo Sim" />
 
                     <Border Background="#0B0E12" BorderThickness="1" CornerRadius="3" Padding="8,3" Margin="0,0,6,0">
                         <Border.Style>

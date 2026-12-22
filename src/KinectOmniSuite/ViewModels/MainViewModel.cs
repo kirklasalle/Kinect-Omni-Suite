@@ -132,8 +132,16 @@ namespace KinectOmniSuite.ViewModels
         private string rulerCoordText = "X: --  Y: --  Z: -- m";
         private string rulerPlayerText = "NONE";
         private string rulerStatusText = "HOVER DEPTH VIEW";
-        private string latestLogText = "[READY] Kinect Omni-Suite v1.2 initialized.";
+        private string latestLogText = "[READY] Kinect Omni-Suite v1.3 initialized.";
         private bool audioResetFlash;
+
+        // Universal Camera Selector & World-Class Device Inspector (v1.3)
+        private string selectedCameraDeviceId = string.Empty;
+        private bool suppressCameraSwitch;
+        private bool isInspectorExpanded;
+        private string deviceAuditSummary = "Scanning...";
+        private string activeDeviceIdentityText = "Probing...";
+        private string activeDeviceRecommendation = "Run Inspector to view optimal workflows for the active camera.";
 
         // Super-Resolution & Mastering Studio (v1.2)
         private SuperResolutionDaemonStatus upscaleDaemonStatus = new SuperResolutionDaemonStatus();
@@ -192,6 +200,10 @@ namespace KinectOmniSuite.ViewModels
             this.BridgeAuditLogs = new ObservableCollection<string>();
             this.SentryEvents = new ObservableCollection<string>();
             this.WorkshopChecklist = new ObservableCollection<WorkshopChecklistItem>();
+            this.AvailableCameraDevices = new ObservableCollection<CameraDeviceProfile>();
+            this.ActiveDeviceFormats = new ObservableCollection<string>();
+            this.ActiveDeviceControls = new ObservableCollection<string>();
+            this.ActiveDeviceWorkspaceMatrix = new ObservableCollection<WorkspaceUtilizationEntry>();
             this.Workspaces = BuildWorkspaceCatalog();
 
             this.engine = new KinectEngine();
@@ -202,6 +214,7 @@ namespace KinectOmniSuite.ViewModels
             this.engine.DepthFrameReady += this.OnEngineDepthFrameReady;
             this.engine.TelemetryUpdated += this.OnEngineTelemetryUpdated;
             this.engine.CapabilitiesChanged += this.OnEngineCapabilitiesChanged;
+            this.engine.DeviceAuditUpdated += (s, r) => this.uiDispatcher.BeginInvoke((Action)(() => this.ApplyDeviceAudit(r)));
             this.engine.LogEmitted += this.OnEngineLogEmitted;
             this.engine.BodyKinetics.BodyFrameReady += this.OnBodyFrameReady;
             this.engine.BackgroundRemoval.MatteFrameReady += this.OnMatteFrameReady;
@@ -238,6 +251,18 @@ namespace KinectOmniSuite.ViewModels
             this.SetTiltPresetCommand = new RelayCommand(p => this.TiltSliderValue = Convert.ToInt32(p));
             this.CaptureSnapshotCommand = new RelayCommand(this.CaptureSnapshot);
             this.ToggleDeckCommand = new RelayCommand(() => this.IsDeckExpanded = !this.IsDeckExpanded);
+            this.ToggleInspectorCommand = new RelayCommand(() => this.IsInspectorExpanded = !this.IsInspectorExpanded);
+            this.RefreshCameraDevicesCommand = new RelayCommand(() => this.engine.RefreshCameraDevices());
+            this.ExportDeviceAuditCommand = new RelayCommand(() =>
+            {
+                try
+                {
+                    string file = Path.Combine(this.snapshotDirectory, string.Format("camera_audit_{0:yyyyMMdd_HHmmss}.json", DateTime.Now));
+                    CameraDeviceInspector.ExportAuditJson(this.engine.LatestDeviceAudit, file);
+                    this.LatestLogText = "[CAMERA] Exported audit JSON: " + file;
+                }
+                catch (Exception ex) { this.LatestLogText = "[CAMERA] Audit export failed: " + ex.Message; }
+            });
             this.ApplyCameraSettingsCommand = new RelayCommand(this.PushCameraSettings);
 
             this.ToggleBodyRecordingCommand = new RelayCommand(() =>
@@ -378,6 +403,7 @@ namespace KinectOmniSuite.ViewModels
 
             this.ApplyCapabilities(this.engine.Capabilities);
             this.engine.Start(autoFallbackToDemo: true);
+            this.ApplyDeviceAudit(this.engine.LatestDeviceAudit);
             this.isDemoMode = this.engine.IsDemoMode;
             this.OnPropertyChanged(nameof(this.IsDemoMode));
             this.OnPropertyChanged(nameof(this.SourceBadgeText));
@@ -388,6 +414,10 @@ namespace KinectOmniSuite.ViewModels
         public ObservableCollection<string> BridgeAuditLogs { get; }
         public ObservableCollection<string> SentryEvents { get; }
         public ObservableCollection<WorkshopChecklistItem> WorkshopChecklist { get; }
+        public ObservableCollection<CameraDeviceProfile> AvailableCameraDevices { get; }
+        public ObservableCollection<string> ActiveDeviceFormats { get; }
+        public ObservableCollection<string> ActiveDeviceControls { get; }
+        public ObservableCollection<WorkspaceUtilizationEntry> ActiveDeviceWorkspaceMatrix { get; }
         public ObservableCollection<WorkspaceDescriptor> Workspaces { get; }
 
         public Array RehabDrills { get; } = Enum.GetValues(typeof(RehabDrillKind));
@@ -414,6 +444,28 @@ namespace KinectOmniSuite.ViewModels
         public ICommand SetTiltPresetCommand { get; }
         public ICommand CaptureSnapshotCommand { get; }
         public ICommand ToggleDeckCommand { get; }
+        public ICommand ToggleInspectorCommand { get; }
+        public ICommand RefreshCameraDevicesCommand { get; }
+        public ICommand ExportDeviceAuditCommand { get; }
+
+        // Universal Camera Selector & Inspector Properties (v1.3)
+        public string SelectedCameraDeviceId
+        {
+            get { return this.selectedCameraDeviceId; }
+            set
+            {
+                if (!this.suppressCameraSwitch && !string.IsNullOrEmpty(value) && !string.Equals(this.selectedCameraDeviceId, value, StringComparison.OrdinalIgnoreCase))
+                {
+                    this.selectedCameraDeviceId = value;
+                    this.engine.SelectCameraDevice(value);
+                    this.OnPropertyChanged();
+                }
+            }
+        }
+        public bool IsInspectorExpanded { get { return this.isInspectorExpanded; } set { this.isInspectorExpanded = value; this.OnPropertyChanged(); } }
+        public string DeviceAuditSummary { get { return this.deviceAuditSummary; } private set { this.deviceAuditSummary = value; this.OnPropertyChanged(); } }
+        public string ActiveDeviceIdentityText { get { return this.activeDeviceIdentityText; } private set { this.activeDeviceIdentityText = value; this.OnPropertyChanged(); } }
+        public string ActiveDeviceRecommendation { get { return this.activeDeviceRecommendation; } private set { this.activeDeviceRecommendation = value; this.OnPropertyChanged(); } }
         public ICommand ApplyCameraSettingsCommand { get; }
         public ICommand ToggleBodyRecordingCommand { get; }
         public ICommand SaveCutoutCommand { get; }
@@ -1101,6 +1153,44 @@ namespace KinectOmniSuite.ViewModels
         private void OnEngineCapabilitiesChanged(object sender, SensorCapabilities caps)
         {
             this.uiDispatcher.BeginInvoke((Action)(() => this.ApplyCapabilities(caps)));
+        }
+
+        private void ApplyDeviceAudit(CameraSystemAuditReport report)
+        {
+            if (report == null) return;
+            this.suppressCameraSwitch = true;
+            try
+            {
+                this.DeviceAuditSummary = report.Summary;
+                this.AvailableCameraDevices.Clear();
+                foreach (var d in report.Devices) this.AvailableCameraDevices.Add(d);
+
+                this.selectedCameraDeviceId = report.ActiveDeviceId;
+                this.OnPropertyChanged(nameof(this.SelectedCameraDeviceId));
+
+                CameraDeviceProfile active = report.Devices.Find(d => string.Equals(d.DeviceId, report.ActiveDeviceId, StringComparison.OrdinalIgnoreCase))
+                    ?? (report.Devices.Count > 0 ? report.Devices[0] : null);
+                if (active != null)
+                {
+                    string vidPid = !string.IsNullOrEmpty(active.UsbVid) ? string.Format(" [{0}:{1}]", active.UsbVid, active.UsbPid) : string.Empty;
+                    this.ActiveDeviceIdentityText = string.Format("{0} · {1}{2} · {3} @ {4:0}fps",
+                        active.FriendlyName, active.VendorName, vidPid, active.MaxResolutionLabel, active.MaxFps);
+                    this.ActiveDeviceRecommendation = "TIP: " + active.TopRecommendation;
+
+                    this.ActiveDeviceFormats.Clear();
+                    foreach (var f in active.SupportedFormats) this.ActiveDeviceFormats.Add(f.DisplaySummary);
+
+                    this.ActiveDeviceControls.Clear();
+                    foreach (var c in active.HardwareControls) this.ActiveDeviceControls.Add(c.DisplaySummary);
+
+                    this.ActiveDeviceWorkspaceMatrix.Clear();
+                    foreach (var w in active.WorkspaceMatrix) this.ActiveDeviceWorkspaceMatrix.Add(w);
+                }
+            }
+            finally
+            {
+                this.suppressCameraSwitch = false;
+            }
         }
 
         private void ApplyCapabilities(SensorCapabilities caps)

@@ -19,7 +19,7 @@ namespace KinectCore.Tests
 
         private static int Main()
         {
-            Console.WriteLine("=== Kinect Omni-Suite — KinectCore Unit Tests (v1.2.0) ===");
+            Console.WriteLine("=== Kinect Omni-Suite — KinectCore Unit Tests (v1.3.0) ===");
             RunTest("SetupProfilePresets_DeskFullRoomAndScan", TestSetupProfilePresets);
             RunTest("TiltMotorController_ClampingAndCoalescing", TestTiltMotorController);
             RunTest("DepthProcessor_RenderModesAndRuler", TestDepthProcessor);
@@ -48,6 +48,10 @@ namespace KinectCore.Tests
             RunTest("SuperRes_RealtimeRcasUpscalerAndDimensions", TestSuperResRealtimeRcas);
             RunTest("SuperRes_FrameRecorderCapturesPngSequence", TestSuperResRecorder);
             RunTest("KinectBridge_UpscaleEndpointsAndMcpTool12", TestBridgeUpscaleAndMcp12);
+            RunTest("CameraInspector_ParsesUsbVidPidVendorsAndClassifiesDevices", TestCameraInspectorClassification);
+            RunTest("CameraInspector_BuildsWorkspaceUtilizationMatrixForRgbVsKinect", TestCameraInspectorMatrix);
+            RunTest("CameraInspector_AuditReportAndJsonExport", TestCameraInspectorAuditExport);
+            RunTest("KinectBridge_DevicesApiAndMcpTool13InspectCameras", TestBridgeDevicesAndMcp13);
 
             Console.WriteLine();
             Console.WriteLine("RESULTS: {0} passed, {1} failed", passed, failed);
@@ -650,6 +654,78 @@ namespace KinectCore.Tests
                 string denied = PostJson("http://127.0.0.1:18185/mcp",
                     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"kinect_upscale_video\",\"arguments\":{\"action\":\"start\",\"input_path\":\"x.mp4\"}}}", null);
                 Assert(denied.Contains("PERMISSION_DENIED"), "kinect_upscale_video start must require Hardware Control scope.");
+            }
+        }
+
+        private static void TestCameraInspectorClassification()
+        {
+            string vid, pid;
+            CameraDeviceInspector.ParseUsbVidPid(@"\\?\usb#vid_046d&pid_085c&mi_00#7&1234", out vid, out pid);
+            Assert(vid == "046D" && pid == "085C", "VID/PID parsing failed.");
+            Assert(CameraDeviceInspector.ResolveVendorName("046D", "HD Pro Webcam C922") == "Logitech", "Vendor lookup must resolve Logitech.");
+
+            var p1 = CameraDeviceInspector.ClassifyAndEnrichDevice("OBS Virtual Camera", "virtual://obs", 0);
+            Assert(p1.Kind == CameraDeviceKind.VirtualCamera, "OBS must classify as VirtualCamera.");
+
+            var p2 = CameraDeviceInspector.ClassifyAndEnrichDevice("DroidCam Source 3", "usb://droidcam", 1);
+            Assert(p2.Kind == CameraDeviceKind.PhoneCameraBridge, "DroidCam must classify as PhoneCameraBridge.");
+
+            var p3 = CameraDeviceInspector.ClassifyAndEnrichDevice("Logitech BRIO", @"\\?\usb#vid_046d&pid_085e", 2);
+            Assert(p3.Kind == CameraDeviceKind.StandardRgbWebcam && p3.VendorName == "Logitech", "BRIO must classify as Logitech RGB webcam.");
+        }
+
+        private static void TestCameraInspectorMatrix()
+        {
+            var rgbMatrix = CameraDeviceInspector.BuildWorkspaceMatrix(
+                new DeviceAssetMatrix { HasRgb = true, HasMetricDepth = false, HasHardwareSkeleton = false, HasBeamformingMicArray = false },
+                CameraDeviceKind.StandardRgbWebcam);
+            Assert(rgbMatrix.Count == 9, "Matrix must cover all 9 workspaces.");
+            Assert(rgbMatrix[0].Readiness == WorkspaceReadinessLevel.Native, "WS1 Lab must be Native on RGB webcam.");
+            Assert(rgbMatrix[1].Readiness == WorkspaceReadinessLevel.AiAugmented, "WS2 Body must be AiAugmented on RGB webcam.");
+            Assert(rgbMatrix[2].Readiness == WorkspaceReadinessLevel.HardwareRequired, "WS3 Scan must be HardwareRequired on RGB webcam.");
+            Assert(rgbMatrix[4].Readiness == WorkspaceReadinessLevel.Native, "WS5 Audio must be Native via PC mic fallback.");
+            Assert(rgbMatrix[8].Readiness == WorkspaceReadinessLevel.Native, "WS9 Upscale must be Native on RGB webcam.");
+
+            var demo = CameraDeviceInspector.BuildSyntheticDemoProfile();
+            Assert(demo.WorkspaceMatrix.TrueForAll(w => w.Readiness == WorkspaceReadinessLevel.Native), "Demo Sim must report Native across all 9 workspaces.");
+        }
+
+        private static void TestCameraInspectorAuditExport()
+        {
+            string tempFile = Path.Combine(Path.GetTempPath(), "camera_audit_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                var report = CameraDeviceInspector.InspectAll(CameraDeviceInspector.DemoDeviceId);
+                Assert(report.Devices.Count >= 1 && !string.IsNullOrEmpty(report.Summary), "Audit report must include at least Demo Sim and summary.");
+                CameraDeviceInspector.ExportAuditJson(report, tempFile);
+                Assert(File.Exists(tempFile) && File.ReadAllText(tempFile).Contains("WorkspaceMatrix"), "Exported audit JSON must contain WorkspaceMatrix.");
+            }
+            finally
+            {
+                if (File.Exists(tempFile)) File.Delete(tempFile);
+            }
+        }
+
+        private static void TestBridgeDevicesAndMcp13()
+        {
+            using (var engine = new KinectEngine())
+            using (var bridge = new KinectBridgeServer(engine))
+            {
+                var cfg = new BridgeConfig { Port = 18186, AllowTelemetryRead = true, AllowHardwareControl = false };
+                Assert(bridge.Start(cfg), "Bridge must start on 18186.");
+
+                using (var wc = new WebClient())
+                {
+                    string devJson = wc.DownloadString("http://127.0.0.1:18186/api/v1/devices");
+                    Assert(devJson.Contains("demo://synthetic-kinect-v1"), "/api/v1/devices must include Demo Sim.");
+                }
+
+                string toolsList = PostJson("http://127.0.0.1:18186/mcp", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}", null);
+                Assert(toolsList.Contains("kinect_inspect_cameras"), "tools/list must include 13th tool kinect_inspect_cameras.");
+
+                string denied = PostJson("http://127.0.0.1:18186/mcp",
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"kinect_inspect_cameras\",\"arguments\":{\"action\":\"select\",\"device_id\":\"demo://synthetic-kinect-v1\"}}}", null);
+                Assert(denied.Contains("PERMISSION_DENIED"), "kinect_inspect_cameras select must require Hardware Control scope.");
             }
         }
 

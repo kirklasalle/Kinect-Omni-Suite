@@ -47,8 +47,12 @@
                               SelectedItem="{Binding DepthRenderMode, Mode=TwoWay}" />
                 </StackPanel>
 
-                <Button DockPanel.Dock="Right" Content="CAPTURE SNAPSHOT" Style="{StaticResource CyanActionButton}"
-                        Command="{Binding CaptureSnapshotCommand}" />
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                    <Button Content="INSPECTOR" Style="{StaticResource CockpitButton}" Margin="0,0,6,0"
+                            Command="{Binding ToggleInspectorCommand}" ToolTip="Open/Close World-Class Camera Device Inspector" />
+                    <Button Content="CAPTURE SNAPSHOT" Style="{StaticResource CyanActionButton}"
+                            Command="{Binding CaptureSnapshotCommand}" />
+                </StackPanel>
             </DockPanel>
         </Border>
 
@@ -185,33 +189,95 @@
             </WrapPanel>
         </Border>
 
-        <!-- Collapsible Diagnostics & Capability Strip -->
-        <Expander Grid.Row="3" Margin="0,6,0,0" IsExpanded="True"
+        <!-- Collapsible Diagnostics & World-Class Camera Device Inspector -->
+        <Expander Grid.Row="3" Margin="0,6,0,0" IsExpanded="{Binding IsInspectorExpanded, Mode=TwoWay}"
                   Background="{StaticResource SurfacePanelBrush}" BorderBrush="{StaticResource BorderHairlineBrush}"
                   BorderThickness="1" Foreground="{StaticResource TextMutedBrush}">
             <Expander.Header>
-                <TextBlock Text="SENSOR CAPABILITIES, SPEECH RUNTIMES &amp; USB 2.0 DIAGNOSTICS"
-                           FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" Margin="4,2" />
+                <DockPanel LastChildFill="False">
+                    <TextBlock Text="WORLD-CLASS CAMERA DEVICE INSPECTOR &amp; 9-WORKSPACE ASSET MATRIX"
+                               FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource AccentCyanBrush}" Margin="4,2" DockPanel.Dock="Left" />
+                    <TextBlock Text="{Binding DeviceAuditSummary}" FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                               Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="14,0,0,0" DockPanel.Dock="Left" />
+                </DockPanel>
             </Expander.Header>
-            <Grid Margin="10,4,10,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                    <TextBlock Text="HARDWARE PROFILE" FontSize="9" Foreground="{StaticResource TextMutedBrush}" />
-                    <TextBlock Text="{Binding SensorModelName}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                    <TextBlock Text="DETECTED SPEECH RUNTIMES" FontSize="9" Foreground="{StaticResource TextMutedBrush}" />
-                    <TextBlock Text="{Binding SpeechSummary}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource StatusLockedBrush}" />
-                </StackPanel>
-                <StackPanel Grid.Column="2">
-                    <TextBlock Text="USB 2.0 BANDWIDTH HEALTH" FontSize="9" Foreground="{StaticResource TextMutedBrush}" />
-                    <TextBlock Text="{Binding UsbHealthMessage}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap" />
-                </StackPanel>
-            </Grid>
+            <StackPanel Margin="10,6,10,10">
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.2*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                        <TextBlock Text="ACTIVE DEVICE IDENTITY" FontSize="9" Foreground="{StaticResource TextMutedBrush}" />
+                        <TextBlock Text="{Binding ActiveDeviceIdentityText}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                        <TextBlock Text="DETECTED SPEECH RUNTIMES" FontSize="9" Foreground="{StaticResource TextMutedBrush}" />
+                        <TextBlock Text="{Binding SpeechSummary}" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{StaticResource StatusLockedBrush}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Margin="0,0,10,0">
+                        <TextBlock Text="USB BANDWIDTH HEALTH" FontSize="9" Foreground="{StaticResource TextMutedBrush}" />
+                        <TextBlock Text="{Binding UsbHealthMessage}" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="REFRESH" Style="{StaticResource CockpitButton}" Padding="8,4" Margin="0,0,4,0" Command="{Binding RefreshCameraDevicesCommand}" />
+                        <Button Content="EXPORT JSON" Style="{StaticResource CyanActionButton}" Padding="8,4" Command="{Binding ExportDeviceAuditCommand}" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Top Recommendation Banner -->
+                <Border Background="#0B1820" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1" CornerRadius="3" Padding="8,4" Margin="0,0,0,8">
+                    <TextBlock Text="{Binding ActiveDeviceRecommendation}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap" />
+                </Border>
+
+                <!-- 3-Column Deep Audit: Formats | Hardware Controls | 9-Workspace Asset Matrix -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="1.35*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Background="#0B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="3" Padding="6">
+                        <StackPanel>
+                            <TextBlock Text="NATIVE FORMATS &amp; BANDWIDTH" FontSize="9" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,4" />
+                            <ListBox ItemsSource="{Binding ActiveDeviceFormats}" Height="96" Background="Transparent" BorderThickness="0"
+                                     Foreground="{StaticResource TextPrimaryBrush}" FontFamily="{StaticResource MonoFont}" FontSize="9.5" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" Background="#0B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="3" Padding="6">
+                        <StackPanel>
+                            <TextBlock Text="HARDWARE CONTROLS &amp; RANGES" FontSize="9" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,4" />
+                            <ListBox ItemsSource="{Binding ActiveDeviceControls}" Height="96" Background="Transparent" BorderThickness="0"
+                                     Foreground="{StaticResource AccentAmberBrush}" FontFamily="{StaticResource MonoFont}" FontSize="9.5" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="4" Background="#0B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="3" Padding="6">
+                        <StackPanel>
+                            <TextBlock Text="9-WORKSPACE ASSET UTILIZATION MATRIX" FontSize="9" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,4" />
+                            <ListBox ItemsSource="{Binding ActiveDeviceWorkspaceMatrix}" Height="96" Background="Transparent" BorderThickness="0">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel LastChildFill="True">
+                                            <TextBlock Text="{Binding WorkspaceName}" FontFamily="{StaticResource MonoFont}" FontSize="9.5" Foreground="{StaticResource TextPrimaryBrush}" Width="118" DockPanel.Dock="Left" />
+                                            <Border CornerRadius="2" Padding="4,1" Margin="4,0,6,0" Background="#16232D" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1" DockPanel.Dock="Left">
+                                                <TextBlock Text="{Binding ReadinessBadge}" FontFamily="{StaticResource MonoFont}" FontSize="8.5" Foreground="{StaticResource AccentCyanBrush}" />
+                                            </Border>
+                                            <TextBlock Text="{Binding Reason}" FontFamily="{StaticResource MonoFont}" FontSize="9" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </StackPanel>
         </Expander>
     </Grid>
 </UserControl>
