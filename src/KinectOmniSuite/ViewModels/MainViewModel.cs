@@ -132,8 +132,18 @@ namespace KinectOmniSuite.ViewModels
         private string rulerCoordText = "X: --  Y: --  Z: -- m";
         private string rulerPlayerText = "NONE";
         private string rulerStatusText = "HOVER DEPTH VIEW";
-        private string latestLogText = "[READY] Kinect Omni-Suite v0.1 initialized.";
+        private string latestLogText = "[READY] Kinect Omni-Suite v1.0 initialized.";
         private bool audioResetFlash;
+
+        // Phase 4 Applied Modes (Workspace 7)
+        private AppliedModeKind selectedAppliedMode = AppliedModeKind.DeskCompanion;
+        private BodyFrameData latestBodyFrame;
+        private DeskCompanionState deskState = new DeskCompanionState();
+        private WorkshopState workshopState = new WorkshopState();
+        private SpatialSentryState sentryState = new SpatialSentryState();
+        private RehabKineticsState rehabState = new RehabKineticsState();
+        private InteractiveArtState artState = new InteractiveArtState();
+        public event EventHandler<AppliedModesSnapshot> AppliedModesUpdated;
 
         // Pro camera settings
         private bool camAutoExposure = true;
@@ -159,6 +169,8 @@ namespace KinectOmniSuite.ViewModels
             this.EventLogs = new ObservableCollection<string>();
             this.SpeechTranscripts = new ObservableCollection<string>();
             this.BridgeAuditLogs = new ObservableCollection<string>();
+            this.SentryEvents = new ObservableCollection<string>();
+            this.WorkshopChecklist = new ObservableCollection<WorkshopChecklistItem>();
             this.Workspaces = BuildWorkspaceCatalog();
 
             this.engine = new KinectEngine();
@@ -177,6 +189,7 @@ namespace KinectOmniSuite.ViewModels
             this.engine.AdaptiveInteraction.TelemetryUpdated += this.OnInteractionTelemetryUpdated;
             this.engine.Fusion.PreviewFrameReady += this.OnFusionPreviewReady;
             this.engine.Fusion.TelemetryUpdated += this.OnFusionTelemetryUpdated;
+            this.engine.AppliedModes.SnapshotUpdated += this.OnAppliedModesSnapshotUpdated;
             this.engine.AudioResetRequired += (s, e) =>
             {
                 this.uiDispatcher.BeginInvoke((Action)(() =>
@@ -231,6 +244,52 @@ namespace KinectOmniSuite.ViewModels
                 try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("http://127.0.0.1:" + this.bridgeConfig.Port + "/") { UseShellExecute = true }); } catch { }
             });
 
+            this.SelectAppliedModeCommand = new RelayCommand(p =>
+            {
+                var mode = (AppliedModeKind)p;
+                this.selectedAppliedMode = mode;
+                this.engine.AppliedModes.ActiveMode = mode;
+                this.OnPropertyChanged(nameof(this.IsDeskMode));
+                this.OnPropertyChanged(nameof(this.IsWorkshopMode));
+                this.OnPropertyChanged(nameof(this.IsSentryMode));
+                this.OnPropertyChanged(nameof(this.IsRehabMode));
+                this.OnPropertyChanged(nameof(this.IsArtMode));
+            });
+            this.DeskCalibrateCommand = new RelayCommand(() =>
+            {
+                if (this.latestBodyFrame != null) this.engine.AppliedModes.Desk.Calibrate(this.latestBodyFrame);
+            });
+            this.DeskResetSessionCommand = new RelayCommand(() => this.engine.AppliedModes.Desk.ResetSession());
+            this.WorkshopPresetCommand = new RelayCommand(p =>
+            {
+                string key = Convert.ToString(p);
+                if (key == "shop") this.engine.AppliedModes.Workshop.SelectPreset("10m Shop Timer", 600);
+                else if (key == "print") this.engine.AppliedModes.Workshop.SelectPreset("30m Print Check", 1800);
+                else this.engine.AppliedModes.Workshop.SelectPreset("5m Epoxy Cure", 300);
+                this.RefreshWorkshopChecklist(this.engine.AppliedModes.Workshop.GetState());
+            });
+            this.WorkshopStartPauseCommand = new RelayCommand(() => this.engine.AppliedModes.Workshop.StartPauseTimer());
+            this.WorkshopResetCommand = new RelayCommand(() => this.engine.AppliedModes.Workshop.ResetTimer());
+            this.WorkshopToggleCheckCommand = new RelayCommand(p =>
+            {
+                this.engine.AppliedModes.Workshop.ToggleChecklistItem(Convert.ToString(p));
+                this.RefreshWorkshopChecklist(this.engine.AppliedModes.Workshop.GetState());
+            });
+            this.SentryToggleArmCommand = new RelayCommand(() =>
+            {
+                this.engine.AppliedModes.Sentry.IsArmed = !this.engine.AppliedModes.Sentry.IsArmed;
+                this.sentryState = this.engine.AppliedModes.Sentry.GetState();
+                this.OnPropertyChanged(nameof(this.SentryArmButtonText));
+                this.OnPropertyChanged(nameof(this.SentryStatusText));
+            });
+            this.SentryClearEventsCommand = new RelayCommand(() =>
+            {
+                this.engine.AppliedModes.Sentry.ClearEvents();
+                this.SentryEvents.Clear();
+            });
+            this.RehabResetCommand = new RelayCommand(() => this.engine.AppliedModes.Rehab.ResetSession());
+            this.RefreshWorkshopChecklist(this.engine.AppliedModes.Workshop.GetState());
+
             this.ApplyCapabilities(this.engine.Capabilities);
             this.engine.Start(autoFallbackToDemo: true);
             this.isDemoMode = this.engine.IsDemoMode;
@@ -241,7 +300,11 @@ namespace KinectOmniSuite.ViewModels
         public ObservableCollection<string> EventLogs { get; }
         public ObservableCollection<string> SpeechTranscripts { get; }
         public ObservableCollection<string> BridgeAuditLogs { get; }
+        public ObservableCollection<string> SentryEvents { get; }
+        public ObservableCollection<WorkshopChecklistItem> WorkshopChecklist { get; }
         public ObservableCollection<WorkspaceDescriptor> Workspaces { get; }
+
+        public Array RehabDrills { get; } = Enum.GetValues(typeof(RehabDrillKind));
 
         public Array ColorModes { get; } = Enum.GetValues(typeof(ColorVisualMode));
         public Array DepthResolutions { get; } = Enum.GetValues(typeof(DepthResolutionMode));
@@ -267,6 +330,65 @@ namespace KinectOmniSuite.ViewModels
         public ICommand ExportFusionCommand { get; }
         public ICommand ToggleBridgeCommand { get; }
         public ICommand OpenDashboardCommand { get; }
+        public ICommand SelectAppliedModeCommand { get; }
+        public ICommand DeskCalibrateCommand { get; }
+        public ICommand DeskResetSessionCommand { get; }
+        public ICommand WorkshopPresetCommand { get; }
+        public ICommand WorkshopStartPauseCommand { get; }
+        public ICommand WorkshopResetCommand { get; }
+        public ICommand WorkshopToggleCheckCommand { get; }
+        public ICommand SentryToggleArmCommand { get; }
+        public ICommand SentryClearEventsCommand { get; }
+        public ICommand RehabResetCommand { get; }
+
+        // Phase 4 Applied Modes Properties
+        public bool IsDeskMode => this.selectedAppliedMode == AppliedModeKind.DeskCompanion;
+        public bool IsWorkshopMode => this.selectedAppliedMode == AppliedModeKind.WorkshopDisplay;
+        public bool IsSentryMode => this.selectedAppliedMode == AppliedModeKind.SpatialSentry;
+        public bool IsRehabMode => this.selectedAppliedMode == AppliedModeKind.RehabKinetics;
+        public bool IsArtMode => this.selectedAppliedMode == AppliedModeKind.InteractiveArt;
+
+        public double DeskPostureScore => this.deskState.PostureScore;
+        public bool DeskTooNearActive => this.deskState.TooNearLeaningIn;
+        public string DeskStatusText => this.deskState.StatusMessage;
+        public string DeskDistanceText => string.Format("{0:0.00} m", this.deskState.DistanceMeters);
+        public string DeskEyeStrainText => string.Format("{0:0.0} min", this.deskState.EyeStrainMinutes);
+        public string DeskAbsenceText => string.Format("{0:0} s", this.deskState.AbsenceSeconds);
+        public string DeskSessionText => string.Format("Active Session: {0:00}:{1:00}", (int)(this.deskState.SessionSeconds / 60), (int)(this.deskState.SessionSeconds % 60));
+        public bool DeskAutoTiltEnabled { get { return this.engine.AppliedModes.Desk.AutoTiltEnabled; } set { this.engine.AppliedModes.Desk.AutoTiltEnabled = value; this.OnPropertyChanged(); } }
+        public bool DeskAutoLockArmed { get { return this.engine.AppliedModes.Desk.AutoLockArmed; } set { this.engine.AppliedModes.Desk.AutoLockArmed = value; this.OnPropertyChanged(); } }
+
+        public string WorkshopTimerName => this.workshopState.ActiveTimerName;
+        public string WorkshopTimerDisplay => string.Format("{0:00}:{1:00}", (int)(this.workshopState.RemainingSeconds / 60), (int)(this.workshopState.RemainingSeconds % 60));
+        public double WorkshopTimerPercent => this.workshopState.TotalSeconds > 0 ? Math.Max(0, Math.Min(100, (this.workshopState.RemainingSeconds / this.workshopState.TotalSeconds) * 100.0)) : 0;
+        public string WorkshopZoneLabel => string.Format("ZONE: {0} ({1:0.00}×)", this.workshopState.AdaptiveZone, this.workshopState.UiScaleFactor);
+        public bool WorkshopVoiceFallback => this.workshopState.VoiceOnlyFallback;
+        public string WorkshopStatusText => this.workshopState.StatusMessage;
+
+        public SpatialSentryState LatestSentryState => this.sentryState;
+        public string SentryArmButtonText => this.sentryState.IsArmed ? "DISARM SENTRY" : "ARM SENTRY (1–4 m)";
+        public string SentryStatusText => this.sentryState.StatusMessage;
+        public double SentryMinDepth { get { return this.engine.AppliedModes.Sentry.MinDepthMeters; } set { this.engine.AppliedModes.Sentry.MinDepthMeters = value; this.OnPropertyChanged(); } }
+        public double SentryMaxDepth { get { return this.engine.AppliedModes.Sentry.MaxDepthMeters; } set { this.engine.AppliedModes.Sentry.MaxDepthMeters = value; this.OnPropertyChanged(); } }
+        public double SentryMinHeight { get { return this.engine.AppliedModes.Sentry.MinHeightMeters; } set { this.engine.AppliedModes.Sentry.MinHeightMeters = value; this.OnPropertyChanged(); } }
+
+        public RehabDrillKind SelectedRehabDrill { get { return this.engine.AppliedModes.Rehab.SelectedDrill; } set { this.engine.AppliedModes.Rehab.SelectedDrill = value; this.OnPropertyChanged(); } }
+        public int RehabRepCount => this.rehabState.RepCount;
+        public double RehabLeftPeakRom => this.rehabState.LeftPeakRomDeg;
+        public double RehabRightPeakRom => this.rehabState.RightPeakRomDeg;
+        public double RehabSymmetryPercent => this.rehabState.SymmetryPercent;
+        public bool RehabInferredSkipped => this.rehabState.InferredFrameSkipped;
+        public string RehabPhaseLabel => this.rehabState.PhaseLabel;
+        public string RehabLeftRomLabel => string.Format("LEFT CURRENT: {0:0}°  |  PEAK ROM: {1:0}°", this.rehabState.LeftCurrentDeg, this.rehabState.LeftPeakRomDeg);
+        public string RehabRightRomLabel => string.Format("RIGHT CURRENT: {0:0}°  |  PEAK ROM: {1:0}°", this.rehabState.RightCurrentDeg, this.rehabState.RightPeakRomDeg);
+        public string RehabStatusText => this.rehabState.StatusMessage;
+
+        public InteractiveArtState LatestArtState => this.artState;
+        public string ArtMidiNoteName => this.artState.MidiNoteName;
+        public string ArtMidiDetail => string.Format("MIDI {0}  ·  VEL {1}", this.artState.MidiNote, this.artState.MidiVelocity);
+        public string ArtPlayersLabel => string.Format("Active Players (PlayerIndex): {0} / 6", this.artState.ActivePlayerCount);
+        public double ArtMotionEnergy => this.artState.MotionEnergy;
+        public string ArtStatusText => this.artState.StatusMessage;
 
         public bool IsBridgeRunning { get { return this.isBridgeRunning; } private set { this.isBridgeRunning = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.BridgeStatusBadge)); this.OnPropertyChanged(nameof(this.BridgeTopPillText)); this.OnPropertyChanged(nameof(this.BridgeToggleButtonText)); } }
         public bool IsAgentActive { get { return this.isAgentActive; } private set { this.isAgentActive = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.AgentTopPillText)); } }
@@ -858,6 +980,7 @@ namespace KinectOmniSuite.ViewModels
 
         private void OnBodyFrameReady(object sender, BodyFrameData body)
         {
+            this.latestBodyFrame = body;
             this.uiDispatcher.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
             {
                 this.BodyFrameUpdated?.Invoke(this, body);
@@ -943,6 +1066,69 @@ namespace KinectOmniSuite.ViewModels
                 this.FusionFramesIntegrated = data.FramesIntegrated;
                 this.FusionStatusText = data.StatusMessage;
             }));
+        }
+
+        private void OnAppliedModesSnapshotUpdated(object sender, AppliedModesSnapshot snap)
+        {
+            if (snap == null) return;
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+            {
+                this.deskState = snap.Desk;
+                this.workshopState = snap.Workshop;
+                this.sentryState = snap.Sentry;
+                this.rehabState = snap.Rehab;
+                this.artState = snap.Art;
+
+                this.OnPropertyChanged(nameof(this.DeskPostureScore));
+                this.OnPropertyChanged(nameof(this.DeskTooNearActive));
+                this.OnPropertyChanged(nameof(this.DeskStatusText));
+                this.OnPropertyChanged(nameof(this.DeskDistanceText));
+                this.OnPropertyChanged(nameof(this.DeskEyeStrainText));
+                this.OnPropertyChanged(nameof(this.DeskAbsenceText));
+                this.OnPropertyChanged(nameof(this.DeskSessionText));
+
+                this.OnPropertyChanged(nameof(this.WorkshopTimerName));
+                this.OnPropertyChanged(nameof(this.WorkshopTimerDisplay));
+                this.OnPropertyChanged(nameof(this.WorkshopTimerPercent));
+                this.OnPropertyChanged(nameof(this.WorkshopZoneLabel));
+                this.OnPropertyChanged(nameof(this.WorkshopVoiceFallback));
+                this.OnPropertyChanged(nameof(this.WorkshopStatusText));
+
+                this.OnPropertyChanged(nameof(this.SentryArmButtonText));
+                this.OnPropertyChanged(nameof(this.SentryStatusText));
+                if (snap.Sentry.RecentEvents != null && snap.Sentry.RecentEvents.Count != this.SentryEvents.Count)
+                {
+                    this.SentryEvents.Clear();
+                    foreach (var ev in snap.Sentry.RecentEvents) this.SentryEvents.Add(ev.ToString());
+                }
+
+                this.OnPropertyChanged(nameof(this.RehabRepCount));
+                this.OnPropertyChanged(nameof(this.RehabLeftPeakRom));
+                this.OnPropertyChanged(nameof(this.RehabRightPeakRom));
+                this.OnPropertyChanged(nameof(this.RehabSymmetryPercent));
+                this.OnPropertyChanged(nameof(this.RehabInferredSkipped));
+                this.OnPropertyChanged(nameof(this.RehabPhaseLabel));
+                this.OnPropertyChanged(nameof(this.RehabLeftRomLabel));
+                this.OnPropertyChanged(nameof(this.RehabRightRomLabel));
+                this.OnPropertyChanged(nameof(this.RehabStatusText));
+
+                this.OnPropertyChanged(nameof(this.ArtMidiNoteName));
+                this.OnPropertyChanged(nameof(this.ArtMidiDetail));
+                this.OnPropertyChanged(nameof(this.ArtPlayersLabel));
+                this.OnPropertyChanged(nameof(this.ArtMotionEnergy));
+                this.OnPropertyChanged(nameof(this.ArtStatusText));
+
+                this.AppliedModesUpdated?.Invoke(this, snap);
+            }));
+        }
+
+        private void RefreshWorkshopChecklist(WorkshopState state)
+        {
+            this.WorkshopChecklist.Clear();
+            if (state != null && state.Checklist != null)
+            {
+                foreach (var item in state.Checklist) this.WorkshopChecklist.Add(item);
+            }
         }
 
         private void OnBridgeAuditAdded(object sender, BridgeAuditEntry entry)
@@ -1037,9 +1223,9 @@ namespace KinectOmniSuite.ViewModels
                     Index = 7,
                     ShortTitle = "7. Apps",
                     FullTitle = "Applied Modes (Ideas C, D, E, F1 & F2)",
-                    PhaseBadge = "PHASE 4 · PLANNED",
-                    Description = "Runnable mini-apps powered by KinectCore: Smart Desk Companion (calibrated 10-joint posture, TooNear guard, discrete sit/stand tilt), Hands-Free Workshop Display, Spatial Night-Vision Sentry (1-4m Active IR + 3D tripwires + audio corroboration), Rehab/Fitness Kinetics (non-medical wellness), and 6-user PlayerIndex Interactive Art & MIDI/OSC Instrument.",
-                    PlannedCapabilities = "Full KinectCore Composition · Local Event Logging · Webhook / MCP Triggers"
+                    PhaseBadge = "PHASE 4 · ACTIVE",
+                    Description = "All 5 live mini-apps: Smart Desk Companion (10-joint posture, TooNear guard, discrete sit/stand tilt), Hands-Free Workshop Display, Night-Vision Spatial Sentry (1-4 m Active IR + 3D tripwires + audio corroboration), Rehab/Fitness Kinetics (non-medical wellness), and 6-user PlayerIndex Interactive Art & MIDI/OSC Instrument.",
+                    PlannedCapabilities = "Active now."
                 },
                 new WorkspaceDescriptor
                 {

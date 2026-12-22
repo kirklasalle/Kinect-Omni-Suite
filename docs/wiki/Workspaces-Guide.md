@@ -8,5 +8,5 @@
 | 4 | **Green-Screen Studio** | v0.5 | Single-user depth-keyed matting, alpha-feather slider, 5 backdrops, PNG cutout export. |
 | 5 | **Audio Radar & Voice Console** | v0.5 | Polar beamforming radar (`-50°..+50°`), waveform/RMS + VAD scope, Option 3 PCM default + Option 2 Kinect v11 + Option 1 `System.Speech`, auto-rearm counter. |
 | 6 | **Touchless & Adaptive UI Lab** | v0.5 | Hysteresis *Far / Mid / Near* distance zones, `InteractionStream` hand cursor + grip feedback, 2-point calibration, sunlight Voice-Only fallback. |
-| 7 | **Applied Modes** | v1.0 | Smart Desk Companion, Workshop Display, Spatial Night-Vision Sentry, Rehab/Fitness Kinetics, and 6-user Interactive Art Lab. |
+| 7 | **Applied Modes (All 5 Live)** | v1.0 | **C** Smart Desk Companion (`TooNear` guard + sit↔stand tilt), **D** Workshop Display (timers, checklist, sunlight voice fallback), **E** Night-Vision Spatial Sentry (58.5° FOV radar, pet filter, audio corroboration), **F1** Rehab/Fitness Kinetics (`Inferred`-skip + non-medical disclaimer), and **F2** 6-user `PlayerIndex` Interactive Art (`/kinect/art/note` OSC). |
 | 8 | **Bridge & Agent Hub** | v0.8 | Start/Stop dual-plane server, LAN toggle, Bearer token, 4 privacy switches, OSC/UDP target, System Tray daemon, live audit log. |

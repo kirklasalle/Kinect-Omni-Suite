@@ -1,6 +1,6 @@
 # Kinect Omni-Suite — Master Design & Architecture Notes
 
-> **Document Status:** Phases 1 (`v0.1.0`), 2 (`v0.5.0`) & 3 (`v0.8.0`) Implemented — GitHub Repo Configured (`kirklasalle/Kinect-Omni-Suite`)
+> **Document Status:** Phases 1 (`v0.1.0`), 2 (`v0.5.0`), 3 (`v0.8.0`) & 4 (`v1.0.0`) Shipped — Phase 5 (`v2.0.0`) Multi-Gen Roadmap Defined (`kirklasalle/Kinect-Omni-Suite`)
 > **Working Title:** **Kinect Omni-Suite** *(Master Kinect Desktop Powerhouse & Universal Sensor Hub)*
 > **Owner / Author:** Kirk LaSalle
 > **Date:** 2026-12-22
@@ -374,26 +374,47 @@ All brainstormed concepts—audited against SDK v1.8 headers, [`G:\Kinect`](file
 - Build companion reference clients: **Modern Web / Three.js 3D Dashboard**, **Python / Local AI Agent** sample client, **Blender / 3D Mocap** receiver script.
 - **Verification:** End-to-end latency profiling (skeleton → OSC → Blender, PCM → Whisper, matte → OBS), MCP tool/permission-scope security tests (verifying denied scopes cannot capture media or move the tilt motor), `stdio` shim reconnect test across WPF restart, LAN toggle test from a second device, and `.xed` replay regression suite.
 
-#### Phase 4 — Applied Modes & Standalone Experiences (`v1.0`) — *Delivers Ideas C, D, E, F1 & F2*
-- **Workspace 7 — Smart Desk Companion (Idea C):** Calibrated 10-joint seated posture + Face pitch alerts, `TooNear` (<40 cm) guard, desk timer, discrete sit↔stand auto-tilt framing, presence auto-pause/lock.
-- **Workspace 7 + LAN Web Kiosk — Hands-Free Workshop Command Display (Idea D):** Full schematics/checklists/timers/AI voice mode with adaptive distance scaling, far-field beamformed voice, and sunlight/power-tool fallbacks.
-- **Workspace 7 + MCP/Webhook Alerts — Spatial Night-Vision Radar & Sentry (Idea E):** 1–4 m indoor Active IR + depth 3D volumetric tripwires + top-down radar with audio corroboration + local event snapshot/clip logging.
-- **Workspace 7 — Rehab / Fitness Form Kinetics (Idea F1):** Front/30°-oblique rep counting, ROM/symmetry tracking with `Inferred`-joint filtering and non-medical disclaimer.
-- **Workspace 7 + OSC/WebGL — Interactive Art & Spatial Instrument (Idea F2):** 6-user `PlayerIndex` silhouettes + joint velocities driving reactive WebGL shaders and MIDI/OSC output.
-- **Verification:** Real-world tests across Desk (Near/Seated, including <40 cm lean-in), Full-Room (Standing, dim/dark IR, bright sunlight fallback), and Handheld orbit scanning; confirm automated MCP/webhook events respect rate limits and privacy switches.
+#### Phase 4 — Applied Modes & Standalone Experiences (`v1.0.0` — Shipped) — *Delivers Ideas C, D, E, F1 & F2*
+- **Workspace 7 (`AppliedModesView`) — Smart Desk Companion (Idea C):** Calibrated 10-joint seated posture + Face pitch alerts, `TooNear` (<40 cm) guard suppressing false Auto-Lock, desk/eye-strain timers, discrete sit↔stand auto-tilt framing (≥3 s hold, ≥20 s cooldown).
+- **Workspace 7 — Hands-Free Workshop Command Display (Idea D):** Giant monospace countdown timer + 3 presets (`5m Epoxy Cure`, `10m Shop Timer`, `30m Print Check`), touchless checklist, adaptive distance scaling, and sunlight IR washout Voice-Only fallback.
+- **Workspace 7 + MCP `kinect_sentry_control` — Spatial Night-Vision Radar & Sentry (Idea E):** 1–4 m indoor 58.5° FOV top-down radar, 3D volumetric tripwires + pet height filter, audio bearing corroboration (`conf ≥ 0.45 && |Δangle| ≤ 22°`), 5 s cooldown + event log + snapshot hook.
+- **Workspace 7 — Rehab / Fitness Form Kinetics (Idea F1):** Non-medical wellness reference disclaimer, drill selector (`SquatDepth`, `ShoulderAbduction`, `ElbowFlexion`, `PostureSymmetry`), rep counter, L/R Peak ROM, symmetry %, strict `Inferred`-joint frame skipping.
+- **Workspace 7 + OSC `/kinect/art/note` — Interactive Art & Spatial Instrument (Idea F2):** 6-user `PlayerIndex` silhouettes + centroid particle trail mapped to pentatonic MIDI notes (`48..84`) + velocity (`0..127`) over OSC.
+- **MCP Tool #10:** Added `kinect_sentry_control` (`status`, `list_events` → Telemetry scope; `arm`, `disarm` → Hardware Control scope) plus REST `GET/POST /api/v1/sentry`.
+
+#### Phase 5 — Multi-Generation Hardware Support (`v2.0.0` — Planned)
+Because **Kinect for Windows SDK v1.8** and **SDK v2.0** both ship `Microsoft.Kinect.dll` with colliding namespaces, Phase 5 isolates each sensor SDK behind a clean hardware-abstraction split so **Layer 4A/4B (`KinectBridge`, REST, MCP, OSC, and all 5 companions) require zero changes**:
+
+| Assembly | Responsibility | Status |
+| :--- | :--- | :--- |
+| `KinectCore.Abstractions` | Normalized, SDK-free DTOs (`ISensorBackend`, `ColorFrame`, `DepthFrame`, `BodyFrame`, `AudioFrame`, `SensorCapabilities`). | Planned (`v2.0.0`) |
+| `KinectBackend.V1` | Existing Kinect for Windows v1 / Xbox 360 v1 backend (SDK v1.8, Toolkit v1.8.0, motorized tilt, Near Mode). | Production logic exists |
+| `KinectBackend.V2` | Xbox One Kinect v2 backend (SDK v2.0, USB 3.0 PC Adapter, Intel/Renesas xHCI host controller recommended). | Planned (`v2.0.0` — awaiting USB 3.0 adapter) |
+| `KinectBackend.OrbbecAzure` | Azure Kinect DK / Orbbec Femto Bolt backend (modern ToF, cross-gen Body Tracking SDK). | Planned (`v2.0.0+`) |
+
+**Hardware Generation Comparison Matrix:**
+
+| Capability | Kinect v1 (360 / K4W) | Xbox One Kinect v2 *(USB 3.0 Adapter)* | Azure Kinect DK / Orbbec Femto Bolt |
+| :--- | :--- | :--- | :--- |
+| **Color (RGB)** | `640×480@30` / `1280×960@12` | **`1920×1080@30` (Full HD)** | Up to `4K@30` (MJPEG/NV12) |
+| **Depth Tech & Res** | Structured Light (`640×480@30`, `~0.4–4.0 m`) | **Time-of-Flight (`512×424@30`, `0.5–4.5 m`)** | **Time-of-Flight** (NFOV/WFOV modes) |
+| **IR + RGB Concurrency** | Mutually exclusive CMOS imager | **Simultaneous RGB + Depth + IR** | **Simultaneous RGB + Depth + IR** |
+| **Skeleton / Bodies** | 20 joints · 2 tracked / 6 silhouettes | **25 joints · 6 full bodies + hand states** | **32 joints** (multi-body AI tracker) |
+| **Face Tracking** | Candide mesh + 6 AUs | **HD Face (1,347 vertices)** | RGB/depth external pipeline |
+| **Motorized Tilt** | **Yes (`-27°..+27°`, ≥1350 ms cooldown)** | No (fixed hinge) | No (fixed mount) |
+| **USB Requirement** | USB 2.0 root port | **USB 3.0** (Intel/Renesas controller best) | USB 3.0 / USB-C |
 
 ---
 
-## 7. Open Decisions & Pre-Code Checklist
+## 7. Open Decisions & Next Milestones
 
-Before starting Phase 1 coding, confirm these quick choices:
-
-- [ ] **Final App Name:** Keep **Kinect Omni-Suite** or pick a different title?
-- [ ] **Repository Setup:** Initialize a local `git` repository inside `d:\Projects\Kinect` with a `.gitignore` for Visual Studio / `.xed` / exported `.obj/.stl` files?
-- [ ] **Mock / Demo Mode:** In addition to Kinect Studio `.xed` replay, do you want a lightweight synthetic "no-sensor demo generator" (fake skeleton/depth/radar sweep) so UI layouts can be previewed effortlessly even with no camera connected?
-- [ ] **OBS Video Output Preference (for Phase 3):** Rank preference between **Spout2** (lowest latency, GPU-shared, requires free OBS Spout plugin), **OBS Browser Source** (zero plugins, pulls from local WebSocket/MJPEG), or **Virtual Camera (DirectShow/OBS)** (works directly in Zoom/Discord too).
-- [ ] **Python Environment for Whisper (Phase 3):** Plan a separate Python `3.11`/`3.12` virtual environment if `faster-whisper` / PyTorch GPU wheels aren't yet available for system `Python 3.15`.
-- [ ] **MCP Transport Priority (Phase 3):** Confirm whether to build **both** Streamable HTTP (`/mcp`) and the stateless `stdio` MCP shim right away, or start with Streamable HTTP (`/mcp`) first and add the `stdio` shim second.
+- [x] **Final App Name:** **Kinect Omni-Suite** (`kirklasalle/Kinect-Omni-Suite`)
+- [x] **Repository Setup:** Public GitHub repo, Wiki, Discussions, Releases `v0.1.0` → `v1.0.0`
+- [x] **Demo Sim Mode:** 30 Hz synthetic generator running automatically with no camera attached
+- [x] **OBS Video Output:** Zero-plugin OBS Browser Source (`/obs/matte`, `/obs/ir`) shipped
+- [x] **MCP Transports:** Both Streamable HTTP (`/mcp`) and stateless Python `stdio` shim shipped
+- [ ] **Hollywood Voice Stack Pick:** Choose between Parakeet TDT 0.6B v3 + Kokoro-82M (local ~2 GB VRAM), Chatterbox Turbo, ElevenLabs Flash v2.5 / Cartesia Sonic, or Gemini Live API (Option 3 PCM ring buffer remains default).
+- [ ] **Xbox One Kinect v2 Adapter:** Acquire USB 3.0 PC Adapter to begin live `KinectBackend.V2` validation for Phase 5 (`v2.0.0`).
 
 ---
 

@@ -44,6 +44,7 @@ namespace KinectBridge.Services
         private MatteFrameData latestMatteFrame;
         private BodyFrameData latestBodyFrame;
         private AudioTelemetryData latestAudioTelemetry;
+        private AppliedModesSnapshot latestAppliedModes;
 
         private long totalRequests;
         private long deniedRequests;
@@ -81,6 +82,14 @@ namespace KinectBridge.Services
                 {
                     this.recentSpeech.Insert(0, e);
                     if (this.recentSpeech.Count > 25) this.recentSpeech.RemoveAt(this.recentSpeech.Count - 1);
+                }
+            };
+            this.engine.AppliedModes.SnapshotUpdated += (s, snap) =>
+            {
+                lock (this.syncLock) { this.latestAppliedModes = snap; }
+                if (this.config.OscEnabled && snap != null && snap.ActiveMode == AppliedModeKind.InteractiveArt)
+                {
+                    this.oscStreamer.SendInteractiveArt(snap.Art);
                 }
             };
         }
@@ -235,10 +244,12 @@ namespace KinectBridge.Services
             TelemetrySnapshot t = this.engine.BuildTelemetrySnapshot();
             BodyFrameData b;
             AudioTelemetryData a;
+            AppliedModesSnapshot am;
             lock (this.syncLock)
             {
                 b = this.latestBodyFrame;
                 a = this.latestAudioTelemetry;
+                am = this.latestAppliedModes ?? this.engine.AppliedModes.BuildSnapshot();
             }
 
             return new
@@ -251,7 +262,15 @@ namespace KinectBridge.Services
                 jointAngles = b != null ? b.JointAngles : null,
                 face = b != null ? b.Face : null,
                 joints = b != null ? b.Joints.Values.Select(j => new { type = j.JointType.ToString(), state = j.TrackingState.ToString(), x = j.X, y = j.Y, z = j.Z }).ToArray() : null,
-                audio = a != null ? new { a.BeamAngleDeg, a.SourceAngleDeg, a.SourceConfidence, a.RmsLevel, a.VadActive, runtime = a.ActiveSpeechRuntime.ToString() } : null
+                audio = a != null ? new { a.BeamAngleDeg, a.SourceAngleDeg, a.SourceConfidence, a.RmsLevel, a.VadActive, runtime = a.ActiveSpeechRuntime.ToString() } : null,
+                appliedModes = am != null ? new
+                {
+                    activeMode = am.ActiveMode.ToString(),
+                    desk = new { am.Desk.IsCalibrated, am.Desk.PostureScore, am.Desk.SlouchAlertActive, am.Desk.TooNearLeaningIn, am.Desk.DistanceMeters },
+                    sentry = new { am.Sentry.IsArmed, am.Sentry.TotalAlerts, am.Sentry.MinDepthMeters, am.Sentry.MaxDepthMeters, am.Sentry.MinHeightMeters, activeBlobs = am.Sentry.ActiveBlobs.Count },
+                    rehab = new { drill = am.Rehab.SelectedDrill.ToString(), am.Rehab.RepCount, am.Rehab.LeftPeakRomDeg, am.Rehab.RightPeakRomDeg, am.Rehab.SymmetryPercent, am.Rehab.InferredFrameSkipped },
+                    art = new { am.Art.ActivePlayerCount, am.Art.MotionEnergy, am.Art.MidiNote, am.Art.MidiNoteName, am.Art.MidiVelocity }
+                } : null
             };
         }
 
@@ -296,6 +315,30 @@ namespace KinectBridge.Services
                     return new { ok = true, path = path };
                 default:
                     return new { ok = false, error = "Unknown fusion action: " + action };
+            }
+        }
+
+        public object ExecuteSentryAction(string action)
+        {
+            string norm = (action ?? "status").ToLowerInvariant();
+            switch (norm)
+            {
+                case "arm":
+                    this.engine.AppliedModes.Sentry.IsArmed = true;
+                    return new { ok = true, armed = true, status = this.engine.AppliedModes.Sentry.GetState().StatusMessage };
+                case "disarm":
+                    this.engine.AppliedModes.Sentry.IsArmed = false;
+                    return new { ok = true, armed = false, status = this.engine.AppliedModes.Sentry.GetState().StatusMessage };
+                case "list_events":
+                    var events = this.engine.AppliedModes.Sentry.GetState().RecentEvents
+                        .Select(ev => new { timestamp = ev.Timestamp.ToString("o"), ev.Summary, ev.DepthMeters, ev.AngleDeg, ev.AudioCorroborated, ev.SnapshotPath })
+                        .ToArray();
+                    return new { ok = true, count = events.Length, events = events };
+                case "status":
+                    var st = this.engine.AppliedModes.Sentry.GetState();
+                    return new { ok = true, st.IsArmed, st.MinDepthMeters, st.MaxDepthMeters, st.MinHeightMeters, st.TotalAlerts, activeBlobs = st.ActiveBlobs.Count, st.StatusMessage };
+                default:
+                    return new { ok = false, error = "Unknown sentry action: " + action };
             }
         }
 
@@ -586,6 +629,27 @@ namespace KinectBridge.Services
                     return;
                 }
 
+                if (path == "/api/v1/sentry")
+                {
+                    if (req.HttpMethod == "GET")
+                    {
+                        if (!this.Config.AllowTelemetryRead) { this.RecordAudit(caller, "REST", path, false, "Telemetry scope OFF"); await WriteJsonAsync(res, 403, "{\"error\":\"Permission denied\"}"); return; }
+                        this.RecordAudit(caller, "REST", path, true, "GET sentry");
+                        await WriteJsonAsync(res, 200, this.json.Serialize(this.ExecuteSentryAction("status")));
+                        return;
+                    }
+                    if (req.HttpMethod == "POST")
+                    {
+                        if (!this.Config.AllowHardwareControl) { this.RecordAudit(caller, "REST", path, false, "Hardware scope OFF"); await WriteJsonAsync(res, 403, "{\"error\":\"Hardware control scope disabled\"}"); return; }
+                        string body = new StreamReader(req.InputStream, Encoding.UTF8).ReadToEnd();
+                        var d = this.json.Deserialize<Dictionary<string, object>>(body);
+                        string act = d != null && d.ContainsKey("action") ? Convert.ToString(d["action"]) : "status";
+                        this.RecordAudit(caller, "REST", path, true, "POST sentry -> " + act);
+                        await WriteJsonAsync(res, 200, this.json.Serialize(this.ExecuteSentryAction(act)));
+                        return;
+                    }
+                }
+
                 await WriteJsonAsync(res, 404, this.json.Serialize(new { error = "Not found", path = path }));
             }
             catch (Exception ex)
@@ -671,7 +735,7 @@ namespace KinectBridge.Services
 
         private static string BuildOpenApiJson(int port)
         {
-            return @"{""openapi"":""3.0.3"",""info"":{""title"":""Kinect Omni-Suite REST API"",""version"":""0.8.0""},""servers"":[{""url"":""http://127.0.0.1:" + port + @"""}],""paths"":{""/api/v1/status"":{""get"":{""summary"":""Sensor & bridge status""}},""/api/v1/spatial-summary"":{""get"":{""summary"":""Latest 3D skeleton, face, joint angles & audio bearing""}},""/api/v1/measure"":{""get"":{""summary"":""Measure 3D camera coordinates at depth pixel (x,y)""}},""/api/v1/capture"":{""get"":{""summary"":""Capture PNG frame (rgb|depth|ir|matte)""}},""/api/v1/speech/recent"":{""get"":{""summary"":""Recent speech transcripts""}},""/api/v1/exports"":{""get"":{""summary"":""List saved 3D meshes""}},""/api/v1/profile"":{""post"":{""summary"":""Switch profile (desk|full_room|handheld_scan)""}},""/api/v1/tilt"":{""post"":{""summary"":""Request rate-limited tilt (-27..+27 deg)""}},""/mcp"":{""post"":{""summary"":""MCP Streamable HTTP JSON-RPC 2.0 endpoint""}}}}";
+            return @"{""openapi"":""3.0.3"",""info"":{""title"":""Kinect Omni-Suite REST API"",""version"":""1.0.0""},""servers"":[{""url"":""http://127.0.0.1:" + port + @"""}],""paths"":{""/api/v1/status"":{""get"":{""summary"":""Sensor & bridge status""}},""/api/v1/spatial-summary"":{""get"":{""summary"":""Latest 3D skeleton, face, joint angles, audio bearing & appliedModes""}},""/api/v1/measure"":{""get"":{""summary"":""Measure 3D camera coordinates at depth pixel (x,y)""}},""/api/v1/capture"":{""get"":{""summary"":""Capture PNG frame (rgb|depth|ir|matte)""}},""/api/v1/speech/recent"":{""get"":{""summary"":""Recent speech transcripts""}},""/api/v1/exports"":{""get"":{""summary"":""List saved 3D meshes""}},""/api/v1/profile"":{""post"":{""summary"":""Switch profile (desk|full_room|handheld_scan)""}},""/api/v1/tilt"":{""post"":{""summary"":""Request rate-limited tilt (-27..+27 deg)""}},""/api/v1/sentry"":{""get"":{""summary"":""Spatial sentry status""},""post"":{""summary"":""Arm or disarm spatial sentry""}},""/mcp"":{""post"":{""summary"":""MCP Streamable HTTP JSON-RPC 2.0 endpoint (10 tools)""}}}}";
         }
 
         private void EmitStatus()

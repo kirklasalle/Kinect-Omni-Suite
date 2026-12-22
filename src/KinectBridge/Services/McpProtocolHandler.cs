@@ -8,7 +8,7 @@ using KinectCore.Models;
 namespace KinectBridge.Services
 {
     /// <summary>
-    /// JSON-RPC 2.0 handler implementing MCP Streamable HTTP (POST /mcp) with 9 discrete tools,
+    /// JSON-RPC 2.0 handler implementing MCP Streamable HTTP (POST /mcp) with 10 discrete tools,
     /// 4 read-only resources, and strict enforcement of all 4 cockpit privacy guardrails.
     /// Golden Rule: never streams 30 FPS frames or continuous PCM through MCP JSON-RPC.
     /// </summary>
@@ -66,7 +66,7 @@ namespace KinectBridge.Services
                         { "serverInfo", new Dictionary<string, object>
                             {
                                 { "name", "kinect-omni-suite" },
-                                { "version", "0.8.0" }
+                                { "version", "1.0.0" }
                             }
                         }
                     });
@@ -163,6 +163,15 @@ namespace KinectBridge.Services
                     object res = this.server.ExecuteFusionAction(action, format);
                     this.server.RecordAudit(caller, "MCP", name, true, action + " (" + format + ")");
                     return this.ToolTextResult(id, res);
+
+                case "kinect_sentry_control":
+                    string sentryAction = GetString(args, "action", "status").ToLowerInvariant();
+                    bool needsHw = sentryAction == "arm" || sentryAction == "disarm";
+                    if (needsHw && !cfg.AllowHardwareControl) return this.DenyTool(id, caller, name, "Hardware control scope is OFF in Bridge & Agent Hub.");
+                    if (!needsHw && !cfg.AllowTelemetryRead) return this.DenyTool(id, caller, name, "Telemetry read scope disabled in cockpit.");
+                    object sentryRes = this.server.ExecuteSentryAction(sentryAction);
+                    this.server.RecordAudit(caller, "MCP", name, true, sentryAction);
+                    return this.ToolTextResult(id, sentryRes);
 
                 default:
                     return this.ToolErrorResult(id, "Unknown tool: " + name);
@@ -285,7 +294,8 @@ namespace KinectBridge.Services
                 ToolDef("kinect_get_recent_speech", "Returns recent recognized voice commands / transcripts and speaker angle. Requires Audio scope.", new { }),
                 ToolDef("kinect_set_profile", "Switches setup profile (desk, full_room, handheld_scan). Requires Hardware Control scope.", new { profile = new { type = "string", @enum = new[] { "desk", "full_room", "handheld_scan" } } }),
                 ToolDef("kinect_set_tilt", "Queues motorized tilt (-27 to +27 deg) via 1350ms rate-limited motor worker. Requires Hardware Control scope.", new { angle_deg = new { type = "integer" } }),
-                ToolDef("kinect_fusion_control", "Controls Kinect Fusion 3D scan (start, pause, reset, export_mesh) with format ply|obj|stl. Requires Hardware Control scope.", new { action = new { type = "string" }, format = new { type = "string" } })
+                ToolDef("kinect_fusion_control", "Controls Kinect Fusion 3D scan (start, pause, reset, export_mesh) with format ply|obj|stl. Requires Hardware Control scope.", new { action = new { type = "string" }, format = new { type = "string" } }),
+                ToolDef("kinect_sentry_control", "Controls or queries Night-Vision Spatial Sentry (status, list_events require Telemetry; arm, disarm require Hardware Control).", new { action = new { type = "string", @enum = new[] { "arm", "disarm", "status", "list_events" } } })
             };
         }
 

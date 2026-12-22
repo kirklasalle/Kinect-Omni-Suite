@@ -4,7 +4,7 @@
 
 **Turn a classic Kinect for Windows v1 into a dark-mode telemetry cockpit: live 3D BodyParts3D X-Ray Mirror, GPU 3D scanner, OBS depth-keyed green-screen, Blender mocap rig, and MCP-powered spatial eye for AI agents.**
 
-![Version](https://img.shields.io/badge/version-v0.8.0%20Phase%203-00E5FF?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v1.0.0%20Phase%204-00E5FF?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/.NET%20Framework-4.8.1%20x64-512BD4?style=for-the-badge&logo=dotnet)
 ![SDK](https://img.shields.io/badge/Kinect%20SDK-v1.8%20%2B%20Toolkit-0078D4?style=for-the-badge)
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20stdio-FFB300?style=for-the-badge)
@@ -24,8 +24,8 @@
 | **4. Matte** | **Green-Screen Studio** | Depth-keyed RGBA foreground cutout (no physical green screen!), alpha-feather edge smoothing, 5 backdrops (`ChromaGreen`, `ChromaBlue`, `DarkStudio`, `DeepCyanGrid`, checkerboard), and PNG cutout export. |
 | **5. Audio** | **4-Mic Radar & 3-Runtime Voice** | Polar beamforming radar (`-50°` to `+50°`), waveform/RMS + VAD oscilloscope, AEC/NS toggles, auto-rearm on SDK v1.x skeleton reset, and **hot-swappable speech runtimes** (**Option 3 `16 kHz` PCM Whisper/AI hook [DEFAULT]**, **Option 2 Speech Platform v11 Kinect model**, **Option 1 Windows `System.Speech`**). |
 | **6. Touch** | **Touchless & Adaptive UI Lab** | Hysteresis-smoothed *Far / Mid / Near* distance zones morphing UI scale dynamically, `InteractionStream` air-grip cursor, 2-point calibration, and **Voice-Only Sunlight Washout Fallback**. |
-| **7. Apps** | **Applied Modes *(Phase 4)*** | Smart Desk Companion, Hands-Free Workshop Display, Spatial Night-Vision Sentry, Rehab/Fitness Kinetics, and 6-user `PlayerIndex` Interactive Art Lab. |
-| **8. Bridge** | **Universal Hub & MCP Agent Server** | Tray-capable dual-plane server: **Layer 4A** (WebSocket telemetry, `16 kHz` PCM, OBS Browser Source, fused OSC/UDP) + **Layer 4B** (REST/OpenAPI `/api/v1/...`, **MCP `/mcp`** + `stdio` shim), 4 opt-in privacy switches, Bearer token, amber `AGENT ACTIVE` badge & audit log. |
+| **7. Apps** | **Applied Modes *(All 5 Live!)*** | **Idea C** Desk Companion (`TooNear` guard + sit/stand auto-tilt), **Idea D** Workshop Display (timers, checklist, sunlight voice fallback), **Idea E** Night-Vision Spatial Sentry (58.5° FOV radar, pet filter, audio corroboration), **Idea F1** Rehab/Fitness Kinetics (`Inferred`-skip + non-medical disclaimer), and **Idea F2** 6-user `PlayerIndex` Interactive Art (`/kinect/art/note` OSC). |
+| **8. Bridge** | **Universal Hub & MCP Agent Server** | Tray-capable dual-plane server: **Layer 4A** (WebSocket telemetry, `16 kHz` PCM, OBS Browser Source, fused OSC/UDP incl. `/kinect/art/note`) + **Layer 4B** (REST/OpenAPI `/api/v1/...`, **10 MCP tools** incl. `kinect_sentry_control` + `stdio` shim), 4 opt-in privacy switches, Bearer token, amber `AGENT ACTIVE` badge & audit log. |
 
 ---
 
@@ -102,7 +102,16 @@ No physical Kinect plugged in? It automatically boots into **30 Hz Demo Sim Mode
 
 ![Kinect 360 (v1) & Xbox One (v2) Studio Blueprint](docs/assets/banner-option-a-studio-blueprint.jpg)
 
-> **Current release (`v0.8.0`):** Full native support for **Kinect for Windows v1** (SDK v1.8 — unlocks Near Mode `~0.4 m`, IR emitter toggle, and Pro Camera Settings) with graceful degradation for **Kinect for Xbox 360 (v1)**. **Kinect for Xbox One (v2)** integration is on the future multi-generation hardware roadmap.
+> **Current release (`v1.0.0`):** All 8 workspaces live with native support for **Kinect for Windows v1** (SDK v1.8 — Near Mode `~0.4 m`, IR emitter toggle, Pro Camera Settings) and graceful degradation for **Kinect for Xbox 360 (v1)**.
+
+### Phase 5 (`v2.0.0`) — Multi-Generation Hardware Roadmap
+| Generation / Backend | Depth & RGB | Bodies / Face | Key Architectural Note |
+| :--- | :--- | :--- | :--- |
+| **`KinectBackend.V1`** *(Current)* | `640×480` Structured Light + `640×480` / `1280×960` RGB | 20-joint / 2 bodies + 6 silhouettes | Motorized tilt (`-27°..+27°`), Near Mode, USB 2.0 |
+| **`KinectBackend.V2`** *(Xbox One)* | `512×424` ToF + `1080p@30` RGB (simultaneous IR) | 25-joint / 6 full bodies + HD Face (1,347 verts) | Requires USB 3.0 PC Adapter (Intel/Renesas host) |
+| **`KinectBackend.OrbbecAzure`** | Azure Kinect DK / Orbbec Femto Bolt ToF + 4K RGB | 32-joint multi-body tracker | Modern USB 3 / USB-C continuation path |
+
+All backends will plug into **`KinectCore.Abstractions`** so `Microsoft.Kinect.dll` v1.8 and v2.0 never collide—and **`KinectBridge` (REST, MCP, OSC, OBS, Web Dashboard)** stays 100% unchanged.
 
 ---
 

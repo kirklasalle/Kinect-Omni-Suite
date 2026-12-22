@@ -14,6 +14,7 @@ namespace KinectBridge.Services
     /// /kinect/face/au (jawLower, browRaiser, browLower, lipStretcher, lipRaiser, lipCornerDepressor)
     /// /kinect/hand/left &amp; /kinect/hand/right (normX, normY, gripped)
     /// /kinect/audio/angle (beamDeg, sourceDeg, confidence)
+    /// /kinect/art/note (midiNote, velocity, motionEnergy, activePlayerCount)
     /// </summary>
     public sealed class OscMocapStreamer : IDisposable
     {
@@ -94,6 +95,14 @@ namespace KinectBridge.Services
             this.SendPacket(BuildOscMessage(
                 "/kinect/audio/angle",
                 (float)audio.BeamAngleDeg, (float)audio.SourceAngleDeg, (float)audio.SourceConfidence));
+        }
+
+        public void SendInteractiveArt(InteractiveArtState art)
+        {
+            if (art == null) return;
+            this.SendPacket(BuildOscMessage(
+                "/kinect/art/note",
+                art.MidiNote, art.MidiVelocity, (float)art.MotionEnergy, art.ActivePlayerCount));
         }
 
         private void SendPacket(byte[] packet)

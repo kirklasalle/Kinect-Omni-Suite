@@ -4,7 +4,7 @@
 
 Welcome to the **Kinect Omni-Suite** documentation hub!
 
-**Kinect Omni-Suite** turns a classic **Kinect for Windows v1** into a sleek, dark-mode engineering telemetry cockpit (`v0.8.0` — `.NET Framework 4.8.1 x64`) complete with a real scientific **BodyParts3D X-Ray Mirror**, GPU **Kinect Fusion 3D scanner**, depth-keyed **OBS green-screen**, **4-mic beamforming radar**, **Blender OSC mocap**, and a local **REST API + MCP Server** for AI agents.
+**Kinect Omni-Suite** turns a classic **Kinect for Windows v1** into a sleek, dark-mode engineering telemetry cockpit (`v1.0.0` — `.NET Framework 4.8.1 x64`, **all 8 workspaces live**) complete with a real scientific **BodyParts3D X-Ray Mirror**, GPU **Kinect Fusion 3D scanner**, depth-keyed **OBS green-screen**, **4-mic beamforming radar**, **5 Applied Modes** (Desk, Workshop, Spatial Sentry, Rehab, Interactive Art), **Blender OSC mocap**, and a local **REST API + 10-tool MCP Server** for AI agents.
 
 ![3 Physical Setup Profiles — Desk, Full-Room, and 3D Scan Orbit](https://raw.githubusercontent.com/kirklasalle/Kinect-Omni-Suite/main/docs/assets/guide-physical-profiles.jpg)
 
@@ -12,6 +12,6 @@ Welcome to the **Kinect Omni-Suite** documentation hub!
 - [[Architecture-4-Layers]] — `KinectCore`, Hardware Deck, WPF Workspaces, and Dual-Plane `KinectBridge` (4A/4B)
 - [[Workspaces-Guide]] — Walkthrough of Workspaces 1 through 8
 - [[Anatomy-XRay-Mirror]] — Offline BodyParts3D pack (`xray-mirror` + `organui/skeleton-3d`) & CC BY-SA 2.1 JP notes
-- [[KinectBridge-REST-and-MCP]] — Endpoints, 9 MCP tools, 4 resources, privacy guardrails & `stdio` shim
+- [[KinectBridge-REST-and-MCP]] — Endpoints, 10 MCP tools, 4 resources, privacy guardrails & `stdio` shim
 - [[Hardware-Pitfalls-and-Tuning]] — All 17 verified SDK v1.8 quirks and mitigations
-- [[Hollywood-Voice-Stack-and-Roadmap]] — Option 3 PCM voice stack evaluation + Phase 4 roadmap
+- [[Hollywood-Voice-Stack-and-Roadmap]] — Option 3 PCM voice stack evaluation + Phase 5 Multi-Gen (`v2.0.0`) roadmap

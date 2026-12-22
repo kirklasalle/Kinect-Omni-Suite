@@ -19,7 +19,7 @@ namespace KinectCore.Tests
 
         private static int Main()
         {
-            Console.WriteLine("=== Kinect Omni-Suite — KinectCore Unit Tests (Phase 1 v0.1) ===");
+            Console.WriteLine("=== Kinect Omni-Suite — KinectCore Unit Tests (Phase 4 v1.0) ===");
             RunTest("SetupProfilePresets_DeskFullRoomAndScan", TestSetupProfilePresets);
             RunTest("TiltMotorController_ClampingAndCoalescing", TestTiltMotorController);
             RunTest("DepthProcessor_RenderModesAndRuler", TestDepthProcessor);
@@ -35,6 +35,11 @@ namespace KinectCore.Tests
             RunTest("OscMocapStreamer_EncodesValidOscPackets", TestOscEncoding);
             RunTest("KinectBridge_RestOpenApiAndStatus", TestBridgeRest);
             RunTest("KinectBridge_McpGuardrailsAndBearerToken", TestBridgeMcpGuardrails);
+            RunTest("DeskCompanion_CalibratedPostureAndTooNearGuard", TestDeskCompanion);
+            RunTest("WorkshopMode_TimersChecklistAndSunlightFallback", TestWorkshopMode);
+            RunTest("SpatialSentry_3DTripwirePetFilterAndAudioCorroboration", TestSpatialSentry);
+            RunTest("RehabKinetics_RepCountingRomAndInferredFilter", TestRehabKinetics);
+            RunTest("InteractiveArt_MultiUserEnergyAndMcpSentryControl", TestInteractiveArtAndMcpSentry);
 
             Console.WriteLine();
             Console.WriteLine("RESULTS: {0} passed, {1} failed", passed, failed);
@@ -371,6 +376,131 @@ namespace KinectCore.Tests
                     "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"kinect_set_tilt\",\"arguments\":{\"angle_deg\":10}}}",
                     "secret-token");
                 Assert(deniedTilt.Contains("PERMISSION_DENIED"), "Hardware tilt control must be denied when scope is OFF.");
+            }
+        }
+
+        private static void TestDeskCompanion()
+        {
+            var desk = new DeskCompanionEngine { AutoLockArmed = true, AutoTiltEnabled = true };
+            var upright = new BodyFrameData { HasTrackedSkeleton = true };
+            upright.Joints[JointType.Head] = new JointPointData { JointType = JointType.Head, X = 0f, Y = 0.30f, Z = 0.90f };
+            upright.Joints[JointType.ShoulderCenter] = new JointPointData { JointType = JointType.ShoulderCenter, X = 0f, Y = 0.05f, Z = 0.90f };
+
+            desk.Calibrate(upright);
+            var okState = desk.Tick(upright, tooNearWarning: false, primaryDistanceMeters: 0.90, dtSeconds: 0.5);
+            Assert(okState.IsCalibrated && okState.PostureScore > 95.0, "Calibrated upright posture should score >95.");
+
+            // TooNear (<40 cm) must suppress absence timer & auto-lock
+            var nearState = desk.Tick(null, tooNearWarning: true, primaryDistanceMeters: 0.32, dtSeconds: 1.0);
+            Assert(nearState.TooNearLeaningIn && nearState.AbsenceSeconds == 0.0 && !nearState.AutoLockTriggered,
+                "TooNear guard must treat <40 cm as leaning in, never absent.");
+
+            // Slouching posture drops score significantly
+            var slouched = new BodyFrameData { HasTrackedSkeleton = true };
+            slouched.Joints[JointType.Head] = new JointPointData { JointType = JointType.Head, X = 0f, Y = 0.20f, Z = 0.72f };
+            slouched.Joints[JointType.ShoulderCenter] = new JointPointData { JointType = JointType.ShoulderCenter, X = 0f, Y = 0.05f, Z = 0.90f };
+            var slouchState = desk.Tick(slouched, tooNearWarning: false, primaryDistanceMeters: 0.72, dtSeconds: 0.5);
+            Assert(slouchState.PostureScore < 70.0 && slouchState.SlouchAlertActive, "Slouched pose must lower score and activate alert.");
+
+            // Discrete sit -> stand auto-tilt triggers after 3 s hold
+            int? requestedTilt = null;
+            desk.DiscreteTiltRequested += a => requestedTilt = a;
+            var standing = new BodyFrameData { HasTrackedSkeleton = true };
+            standing.Joints[JointType.Head] = new JointPointData { JointType = JointType.Head, X = 0f, Y = 0.65f, Z = 0.90f };
+            standing.Joints[JointType.ShoulderCenter] = new JointPointData { JointType = JointType.ShoulderCenter, X = 0f, Y = 0.35f, Z = 0.90f };
+            for (int i = 0; i < 4; i++) desk.Tick(standing, false, 0.90, 1.0);
+            Assert(requestedTilt.HasValue && requestedTilt.Value > 0, "Sustained standing shift must trigger discrete tilt up.");
+        }
+
+        private static void TestWorkshopMode()
+        {
+            var ws = new WorkshopDisplayEngine();
+            ws.SelectPreset("10m Shop Timer", 600);
+            ws.StartPauseTimer();
+            var s1 = ws.Tick(AdaptiveZoneState.FarAttract, irWashoutWarning: false, dtSeconds: 1.0);
+            Assert(s1.RemainingSeconds < 600.0 && s1.UiScaleFactor > 1.4, "Timer must count down and scale up in FarAttract.");
+
+            ws.ToggleChecklistItem("ppe");
+            var s2 = ws.Tick(AdaptiveZoneState.NearTouch, irWashoutWarning: true, dtSeconds: 0.5);
+            Assert(s2.VoiceOnlyFallback, "IR washout must enable VoiceOnlyFallback.");
+            Assert(s2.Checklist.Exists(c => c.Id == "ppe" && c.IsChecked), "Checklist toggle must persist.");
+        }
+
+        private static void TestSpatialSentry()
+        {
+            var sentry = new SpatialSentryEngine { IsArmed = true, MinDepthMeters = 0.8, MaxDepthMeters = 3.5, MinHeightMeters = 0.65 };
+
+            // Low pet (0.35 m height) must be ignored
+            var pet = new List<SentryBlob> { new SentryBlob { DepthMeters = 1.8, AngleDeg = 5.0, HeightMeters = 0.35 } };
+            var stPet = sentry.EvaluateBlobs(pet, soundAngleDeg: 5.0, soundConfidence: 0.8);
+            Assert(stPet.TotalAlerts == 0 && stPet.ActiveBlobs.Count == 0, "Pet height below MinHeightMeters must be filtered out.");
+
+            // Person (1.65 m) with corroborated audio bearing must trigger alert + audio flag
+            var person = new List<SentryBlob> { new SentryBlob { DepthMeters = 2.1, AngleDeg = 12.0, HeightMeters = 1.65 } };
+            var stHit = sentry.EvaluateBlobs(person, soundAngleDeg: 20.0, soundConfidence: 0.65);
+            Assert(stHit.TotalAlerts == 1 && stHit.RecentEvents[0].AudioCorroborated,
+                "Person inside 3D tripwire with audio within 22 deg & conf>=0.45 must alert with AudioCorroborated.");
+        }
+
+        private static void TestRehabKinetics()
+        {
+            var rehab = new RehabKineticsEngine { SelectedDrill = RehabDrillKind.ShoulderAbduction };
+
+            // Frame with inferred joints must be skipped completely
+            var inferred = new BodyFrameData
+            {
+                HasTrackedSkeleton = true,
+                JointAngles = new JointAngleSnapshot { LeftShoulderDeg = 120, RightShoulderDeg = 120, HasInferredJoints = true }
+            };
+            var sSkip = rehab.ProcessBodyFrame(inferred);
+            Assert(sSkip.InferredFrameSkipped && sSkip.LeftPeakRomDeg == 0 && sSkip.RepCount == 0,
+                "Inferred joint frame must be skipped without mutating peak ROM or reps.");
+
+            // Valid abduction peak -> return completes 1 rep and tracks Peak ROM + symmetry
+            var peak = new BodyFrameData
+            {
+                HasTrackedSkeleton = true,
+                JointAngles = new JointAngleSnapshot { LeftShoulderDeg = 95, RightShoulderDeg = 90, HasInferredJoints = false }
+            };
+            var rest = new BodyFrameData
+            {
+                HasTrackedSkeleton = true,
+                JointAngles = new JointAngleSnapshot { LeftShoulderDeg = 15, RightShoulderDeg = 15, HasInferredJoints = false }
+            };
+            rehab.ProcessBodyFrame(peak);
+            var sDone = rehab.ProcessBodyFrame(rest);
+            Assert(sDone.RepCount == 1, "Expected 1 completed rep, got " + sDone.RepCount);
+            Assert(sDone.LeftPeakRomDeg >= 95.0 && sDone.RightPeakRomDeg >= 90.0, "Peak ROM must record L/R peaks.");
+        }
+
+        private static void TestInteractiveArtAndMcpSentry()
+        {
+            var art = new InteractiveArtEngine();
+            var slots = new[] { true, false, true, true, false, true };
+            var state = art.UpdateFromMetrics(4, slots, 0.72, 0.30, hasMotion: true);
+            Assert(state.ActivePlayerCount == 4 && state.MidiNote >= 48 && state.MidiNote <= 84 && state.MidiVelocity > 0,
+                "Interactive art must track 4 players and emit valid pentatonic MIDI note/velocity.");
+
+            byte[] oscArt = OscMocapStreamer.BuildOscMessage("/kinect/art/note", state.MidiNote, state.MidiVelocity, (float)state.MotionEnergy, state.ActivePlayerCount);
+            Assert(oscArt.Length % 4 == 0 && Encoding.ASCII.GetString(oscArt, 0, 16) == "/kinect/art/note", "OSC /kinect/art/note must encode cleanly.");
+
+            // Verify 10th MCP tool kinect_sentry_control respects permissions
+            using (var engine = new KinectEngine())
+            using (var bridge = new KinectBridgeServer(engine))
+            {
+                var cfg = new BridgeConfig { Port = 18183, AllowTelemetryRead = true, AllowHardwareControl = false };
+                Assert(bridge.Start(cfg), "Bridge must start on 18183.");
+
+                string toolsList = PostJson("http://127.0.0.1:18183/mcp", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}", null);
+                Assert(toolsList.Contains("kinect_sentry_control"), "tools/list must include 10th tool kinect_sentry_control.");
+
+                string statusOk = PostJson("http://127.0.0.1:18183/mcp",
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"kinect_sentry_control\",\"arguments\":{\"action\":\"status\"}}}", null);
+                Assert(statusOk.Contains("IsArmed") && !statusOk.Contains("PERMISSION_DENIED"), "sentry status must be allowed with Telemetry scope.");
+
+                string armDenied = PostJson("http://127.0.0.1:18183/mcp",
+                    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"kinect_sentry_control\",\"arguments\":{\"action\":\"arm\"}}}", null);
+                Assert(armDenied.Contains("PERMISSION_DENIED"), "sentry arm must be denied when Hardware Control scope is OFF.");
             }
         }
 

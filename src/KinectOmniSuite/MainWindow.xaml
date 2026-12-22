@@ -5,7 +5,7 @@
         xmlns:views="clr-namespace:KinectOmniSuite.Views"
         xmlns:ctrl="clr-namespace:KinectOmniSuite.Controls"
         xmlns:models="clr-namespace:KinectCore.Models;assembly=KinectCore"
-        Title="Kinect Omni-Suite — Engineering Telemetry Cockpit (v0.8)"
+        Title="Kinect Omni-Suite — Engineering Telemetry Cockpit (v1.0)"
         Width="1440" Height="880"
         MinWidth="1120" MinHeight="680"
         Background="{StaticResource CanvasBaseBrush}"
@@ -45,7 +45,7 @@
                         </Ellipse.Style>
                     </Ellipse>
                     <TextBlock Text="KINECT OMNI-SUITE" FontSize="13.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
-                    <TextBlock Text=" v0.8" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                    <TextBlock Text=" v1.0" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
                                Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Bottom" Margin="4,0,0,1" />
                 </StackPanel>
 
@@ -166,10 +166,8 @@
                 <views:GreenScreenStudioView x:Name="MatteView" Visibility="Collapsed" />
                 <views:AudioVoiceConsoleView x:Name="AudioView" Visibility="Collapsed" />
                 <views:TouchlessAdaptiveView x:Name="TouchView" Visibility="Collapsed" />
+                <views:AppliedModesView x:Name="AppliedModesView" Visibility="Collapsed" />
                 <views:BridgeAgentHubView x:Name="BridgeView" Visibility="Collapsed" />
-                <views:WorkspacePlaceholderView x:Name="PlaceholderView"
-                                                DataContext="{Binding SelectedWorkspace}"
-                                                Visibility="Collapsed" />
             </Grid>
 
             <!-- RIGHT COLLAPSIBLE HARDWARE CONTROL DECK -->

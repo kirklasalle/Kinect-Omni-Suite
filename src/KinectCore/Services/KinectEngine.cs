@@ -26,11 +26,15 @@ namespace KinectCore.Services
         private readonly AudioBeamAndSpeechService audioSpeechService = new AudioBeamAndSpeechService();
         private readonly AdaptiveInteractionService adaptiveInteractionService = new AdaptiveInteractionService();
         private readonly KinectFusionService fusionService = new KinectFusionService();
+        private readonly AppliedModesService appliedModesService = new AppliedModesService();
         private readonly FpsCounter colorFpsCounter = new FpsCounter();
         private readonly FpsCounter depthFpsCounter = new FpsCounter();
         private readonly FpsCounter skeletonFpsCounter = new FpsCounter();
         private int activeWorkspaceIndex = 1;
         private Skeleton[] sharedSkeletons;
+        private BodyFrameData latestBodyFrame;
+        private AudioTelemetryData latestAudioTelemetry;
+        private AdaptiveZoneState latestAdaptiveZone = AdaptiveZoneState.MidGesture;
 
         private KinectSensor liveSensor;
         private bool isDemoMode;
@@ -105,8 +109,18 @@ namespace KinectCore.Services
             this.tiltController.StateChanged += (s, e) => this.EmitTelemetry();
 
             this.bodyKineticsService.LogMessage += msg => this.Log(EngineLogLevel.Info, "BODY", msg);
+            this.bodyKineticsService.BodyFrameReady += (s, b) => { lock (this.stateLock) { this.latestBodyFrame = b; } };
             this.audioSpeechService.LogMessage += msg => this.Log(EngineLogLevel.Info, "AUDIO", msg);
+            this.audioSpeechService.TelemetryUpdated += (s, a) => { lock (this.stateLock) { this.latestAudioTelemetry = a; } };
+            this.adaptiveInteractionService.TelemetryUpdated += (s, z) => { lock (this.stateLock) { this.latestAdaptiveZone = z.Zone; } };
             this.fusionService.LogMessage += msg => this.Log(EngineLogLevel.Info, "FUSION", msg);
+            this.appliedModesService.Desk.DiscreteTiltRequested += angle => this.tiltController.RequestAngle(angle);
+            this.appliedModesService.Sentry.SnapshotCallback = () =>
+            {
+                string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Snapshots", "Sentry");
+                SnapshotResult res = this.SaveSnapshot(dir);
+                return res.Succeeded ? res.ColorPath ?? res.DepthPath : null;
+            };
             this.AudioResetRequired += (s, e) => this.audioSpeechService.HandleAudioResetRequired();
         }
 
@@ -115,6 +129,7 @@ namespace KinectCore.Services
         public AudioBeamAndSpeechService AudioSpeech => this.audioSpeechService;
         public AdaptiveInteractionService AdaptiveInteraction => this.adaptiveInteractionService;
         public KinectFusionService Fusion => this.fusionService;
+        public AppliedModesService AppliedModes => this.appliedModesService;
 
         public void SetActiveWorkspace(int workspaceIndex)
         {
@@ -206,7 +221,7 @@ namespace KinectCore.Services
                 this.started = true;
             }
 
-            this.Log(EngineLogLevel.Info, "CORE", "KinectCore v0.1 started. Speech runtimes: " + this.capabilities.InstalledSpeechSummary);
+            this.Log(EngineLogLevel.Info, "CORE", "KinectCore v1.0 started. Speech runtimes: " + this.capabilities.InstalledSpeechSummary);
 
             try
             {
@@ -1143,7 +1158,8 @@ namespace KinectCore.Services
                 acc = new Vector4 { X = this.accelX, Y = this.accelY, Z = this.accelZ };
             }
 
-            if (ws != 2 && ws != 3 && ws != 4 && ws != 6) return;
+            bool sentryArmed = this.appliedModesService.Sentry.IsArmed;
+            if (ws != 2 && ws != 3 && ws != 4 && ws != 6 && ws != 7 && !sentryArmed) return;
 
             using (ColorImageFrame cFrame = e.OpenColorImageFrame())
             using (DepthImageFrame dFrame = e.OpenDepthImageFrame())
@@ -1172,6 +1188,30 @@ namespace KinectCore.Services
                         sFrame.CopySkeletonDataTo(this.sharedSkeletons);
                     }
                     this.adaptiveInteractionService.ProcessLive(dFrame, this.sharedSkeletons, acc, dist, washout);
+                }
+                else if (ws == 7 || sentryArmed)
+                {
+                    if (ws == 7 && sFrame != null &&
+                        (this.appliedModesService.ActiveMode == AppliedModeKind.DeskCompanion ||
+                         this.appliedModesService.ActiveMode == AppliedModeKind.RehabKinetics))
+                    {
+                        this.bodyKineticsService.ProcessLiveFrames(sensor, cFrame, dFrame, sFrame, runFaceTracking: false);
+                    }
+
+                    DepthFrameBuffer latestDepth;
+                    BodyFrameData bodyData;
+                    AudioTelemetryData audioData;
+                    AdaptiveZoneState zone;
+                    bool tooNear;
+                    lock (this.stateLock)
+                    {
+                        latestDepth = this.latestDepthFrame;
+                        bodyData = this.latestBodyFrame;
+                        audioData = this.latestAudioTelemetry;
+                        zone = this.latestAdaptiveZone;
+                        tooNear = this.tooNearWarning;
+                    }
+                    this.appliedModesService.Tick(latestDepth, bodyData, audioData, zone, tooNear, washout, dist, 0.033);
                 }
             }
         }
@@ -1247,6 +1287,36 @@ namespace KinectCore.Services
             else if (ws == 6)
             {
                 this.adaptiveInteractionService.PollSynthetic(0.033, washout);
+            }
+            else if (ws == 7 || this.appliedModesService.Sentry.IsArmed)
+            {
+                if (ws == 7)
+                {
+                    AppliedModeKind mode = this.appliedModesService.ActiveMode;
+                    if (mode == AppliedModeKind.DeskCompanion || mode == AppliedModeKind.RehabKinetics)
+                    {
+                        this.bodyKineticsService.GenerateSyntheticBodyFrame(0.033);
+                    }
+                    if (mode == AppliedModeKind.SpatialSentry)
+                    {
+                        this.audioSpeechService.PollSyntheticTelemetry(0.033);
+                    }
+                }
+
+                BodyFrameData bodyData;
+                AudioTelemetryData audioData;
+                AdaptiveZoneState zone;
+                bool tooNear;
+                double dist;
+                lock (this.stateLock)
+                {
+                    bodyData = this.latestBodyFrame;
+                    audioData = this.latestAudioTelemetry;
+                    zone = this.latestAdaptiveZone;
+                    tooNear = this.tooNearWarning;
+                    dist = this.primaryUserDistanceMeters;
+                }
+                this.appliedModesService.Tick(depthFrame, bodyData, audioData, zone, tooNear, washout, dist, 0.033);
             }
         }
 
