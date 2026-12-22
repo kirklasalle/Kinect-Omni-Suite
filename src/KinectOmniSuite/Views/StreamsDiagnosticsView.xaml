@@ -1,0 +1,217 @@
+<UserControl x:Class="KinectOmniSuite.Views.StreamsDiagnosticsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:KinectOmniSuite.ViewModels">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </UserControl.Resources>
+
+    <Grid Background="{StaticResource CanvasBaseBrush}" Margin="10,10,10,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Stream Toolbar -->
+        <Border Grid.Row="0" Background="{StaticResource SurfacePanelBrush}" BorderBrush="{StaticResource BorderHairlineBrush}"
+                BorderThickness="1" CornerRadius="4" Padding="10,7" Margin="0,0,0,8">
+            <DockPanel LastChildFill="False">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                    <TextBlock Text="VIEW" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}"
+                               VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <Button Content="SPLIT" Style="{StaticResource CockpitButton}" Margin="0,0,3,0"
+                            Command="{Binding SetLayoutCommand}" CommandParameter="{x:Static vm:ViewportLayoutMode.SplitCompare}" />
+                    <Button Content="COLOR" Style="{StaticResource CockpitButton}" Margin="0,0,3,0"
+                            Command="{Binding SetLayoutCommand}" CommandParameter="{x:Static vm:ViewportLayoutMode.SingleColor}" />
+                    <Button Content="DEPTH" Style="{StaticResource CockpitButton}" Margin="0,0,3,0"
+                            Command="{Binding SetLayoutCommand}" CommandParameter="{x:Static vm:ViewportLayoutMode.SingleDepth}" />
+                    <Button Content="PiP" Style="{StaticResource CockpitButton}" Margin="0,0,12,0"
+                            Command="{Binding SetLayoutCommand}" CommandParameter="{x:Static vm:ViewportLayoutMode.PipOverlay}" />
+
+                    <TextBlock Text="COLOR / IR" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}"
+                               VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox Width="156" Style="{StaticResource CockpitComboBox}" ItemsSource="{Binding ColorModes}"
+                              SelectedItem="{Binding ColorMode, Mode=TwoWay}" Margin="0,0,8,0" />
+
+                    <CheckBox Content="IR Cyan" Style="{StaticResource CockpitSwitch}" VerticalAlignment="Center"
+                              IsChecked="{Binding TacticalCyanIrTint, Mode=TwoWay}"
+                              Visibility="{Binding IsInfraredMode, Converter={StaticResource BoolToVis}}" Margin="0,0,10,0" />
+
+                    <TextBlock Text="DEPTH" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}"
+                               VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox Width="136" Style="{StaticResource CockpitComboBox}" ItemsSource="{Binding DepthResolutions}"
+                              SelectedItem="{Binding DepthResolution, Mode=TwoWay}" Margin="0,0,6,0" />
+                    <ComboBox Width="168" Style="{StaticResource CockpitComboBox}" ItemsSource="{Binding DepthRenderModes}"
+                              SelectedItem="{Binding DepthRenderMode, Mode=TwoWay}" />
+                </StackPanel>
+
+                <Button DockPanel.Dock="Right" Content="CAPTURE SNAPSHOT" Style="{StaticResource CyanActionButton}"
+                        Command="{Binding CaptureSnapshotCommand}" />
+            </DockPanel>
+        </Border>
+
+        <!-- Main Viewport Grid -->
+        <Grid Grid.Row="1">
+            <!-- SPLIT COMPARE -->
+            <Grid Visibility="{Binding IsSplitLayout, Converter={StaticResource BoolToVis}}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Background="#07090C" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="4">
+                    <Grid>
+                        <Image Source="{Binding ColorBitmap}" Stretch="Uniform" />
+                        <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" Padding="6,3"
+                                Background="#C80B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="2">
+                            <TextBlock Text="COLOR / IR IMAGER" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" />
+                        </Border>
+                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Padding="6,3"
+                                Background="#C80B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="2">
+                            <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource TextPrimaryBrush}"
+                                       Text="{Binding ColorFps, StringFormat={}{0:0.0} FPS}" />
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <Border Grid.Column="2" Background="#07090C" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="4">
+                    <Grid x:Name="SplitDepthHost" Background="Transparent" Cursor="Cross"
+                          MouseMove="DepthImage_MouseMove" MouseLeave="DepthImage_MouseLeave">
+                        <Image x:Name="SplitDepthImage" Source="{Binding DepthBitmap}" Stretch="Uniform" />
+                        <Canvas x:Name="SplitCrosshairCanvas" IsHitTestVisible="False">
+                            <Line x:Name="SplitHLine" Stroke="#8000E5FF" StrokeThickness="1" Visibility="Collapsed" />
+                            <Line x:Name="SplitVLine" Stroke="#8000E5FF" StrokeThickness="1" Visibility="Collapsed" />
+                        </Canvas>
+                        <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" Padding="6,3"
+                                Background="#C80B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="2">
+                            <TextBlock Text="DEPTH STREAM · HOVER FOR 3D RULER" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" />
+                        </Border>
+                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Padding="6,3"
+                                Background="#C80B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="2">
+                            <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource TextPrimaryBrush}"
+                                       Text="{Binding DepthFps, StringFormat={}{0:0.0} FPS}" />
+                        </Border>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- SINGLE COLOR -->
+            <Border Background="#07090C" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="4"
+                    Visibility="{Binding IsSingleColorLayout, Converter={StaticResource BoolToVis}}">
+                <Grid>
+                    <Image Source="{Binding ColorBitmap}" Stretch="Uniform" />
+                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10" Padding="8,4"
+                            Background="#C80B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="2">
+                        <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}"
+                                   Text="{Binding ColorFps, StringFormat={}{0:0.0} FPS}" />
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- SINGLE DEPTH -->
+            <Border Background="#07090C" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="4"
+                    Visibility="{Binding IsSingleDepthLayout, Converter={StaticResource BoolToVis}}">
+                <Grid x:Name="SingleDepthHost" Background="Transparent" Cursor="Cross"
+                      MouseMove="DepthImage_MouseMove" MouseLeave="DepthImage_MouseLeave">
+                    <Image x:Name="SingleDepthImage" Source="{Binding DepthBitmap}" Stretch="Uniform" />
+                    <Canvas x:Name="SingleCrosshairCanvas" IsHitTestVisible="False">
+                        <Line x:Name="SingleHLine" Stroke="#8000E5FF" StrokeThickness="1" Visibility="Collapsed" />
+                        <Line x:Name="SingleVLine" Stroke="#8000E5FF" StrokeThickness="1" Visibility="Collapsed" />
+                    </Canvas>
+                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10" Padding="8,4"
+                            Background="#C80B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="2">
+                        <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}"
+                                   Text="{Binding DepthFps, StringFormat={}{0:0.0} FPS}" />
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- PiP OVERLAY -->
+            <Border Background="#07090C" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="4"
+                    Visibility="{Binding IsPipLayout, Converter={StaticResource BoolToVis}}">
+                <Grid>
+                    <Image Source="{Binding ColorBitmap}" Stretch="Uniform" />
+                    <Border Width="280" Height="210" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="14"
+                            Background="#07090C" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1.2" CornerRadius="3">
+                        <Grid x:Name="PipDepthHost" Background="Transparent" Cursor="Cross"
+                              MouseMove="DepthImage_MouseMove" MouseLeave="DepthImage_MouseLeave">
+                            <Image x:Name="PipDepthImage" Source="{Binding DepthBitmap}" Stretch="Uniform" />
+                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="4" Padding="4,2"
+                                    Background="#C80B0E12" CornerRadius="2">
+                                <TextBlock Text="DEPTH PiP" FontSize="8.5" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" />
+                            </Border>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- Amber Operational Alert Banners -->
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,10" IsHitTestVisible="False">
+                <Border Background="#DC241900" BorderBrush="{StaticResource AccentAmberBrush}" BorderThickness="1" CornerRadius="3"
+                        Padding="10,4" Margin="0,0,0,4"
+                        Visibility="{Binding IrWashoutWarning, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="⚠ IR WASHOUT / NO DEPTH RETURN — Check Emitter or Sunlight/Halogen Saturation"
+                               FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold"
+                               Foreground="{StaticResource AccentAmberBrush}" />
+                </Border>
+                <Border Background="#DC241900" BorderBrush="{StaticResource AccentAmberBrush}" BorderThickness="1" CornerRadius="3"
+                        Padding="10,4"
+                        Visibility="{Binding TooNearWarning, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="⚠ TOO NEAR (&lt;40 cm BLIND CLIFF) — Treated as 'Leaned In Close' (Not Absent)"
+                               FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold"
+                               Foreground="{StaticResource AccentAmberBrush}" />
+                </Border>
+            </StackPanel>
+        </Grid>
+
+        <!-- Interactive Pixel-Hover 3D Depth Ruler Bar -->
+        <Border Grid.Row="2" Background="{StaticResource SurfacePanelBrush}" BorderBrush="{StaticResource BorderHairlineBrush}"
+                BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0,8,0,0">
+            <WrapPanel Orientation="Horizontal">
+                <TextBlock Text="3D DEPTH RULER" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"
+                           VerticalAlignment="Center" Margin="0,0,14,0" />
+                <TextBlock Text="PX:" Foreground="{StaticResource TextMutedBrush}" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,4,0" />
+                <TextBlock Text="{Binding RulerPixelText}" Style="{StaticResource MonoTelemetryText}" Width="74" />
+                <TextBlock Text="DEPTH:" Foreground="{StaticResource TextMutedBrush}" FontSize="10.5" VerticalAlignment="Center" Margin="10,0,4,0" />
+                <TextBlock Text="{Binding RulerDepthText}" Style="{StaticResource MonoTelemetryText}" Foreground="{StaticResource AccentCyanBrush}" Width="74" />
+                <TextBlock Text="{Binding RulerCoordText}" Style="{StaticResource MonoTelemetryText}" Width="240" Margin="10,0,10,0" />
+                <TextBlock Text="PLAYER:" Foreground="{StaticResource TextMutedBrush}" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,4,0" />
+                <TextBlock Text="{Binding RulerPlayerText}" Style="{StaticResource MonoTelemetryText}" Width="66" />
+                <TextBlock Text="{Binding RulerStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                           FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="10,0,0,0" />
+            </WrapPanel>
+        </Border>
+
+        <!-- Collapsible Diagnostics & Capability Strip -->
+        <Expander Grid.Row="3" Margin="0,6,0,0" IsExpanded="True"
+                  Background="{StaticResource SurfacePanelBrush}" BorderBrush="{StaticResource BorderHairlineBrush}"
+                  BorderThickness="1" Foreground="{StaticResource TextMutedBrush}">
+            <Expander.Header>
+                <TextBlock Text="SENSOR CAPABILITIES, SPEECH RUNTIMES &amp; USB 2.0 DIAGNOSTICS"
+                           FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" Margin="4,2" />
+            </Expander.Header>
+            <Grid Margin="10,4,10,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                    <TextBlock Text="HARDWARE PROFILE" FontSize="9" Foreground="{StaticResource TextMutedBrush}" />
+                    <TextBlock Text="{Binding SensorModelName}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                    <TextBlock Text="DETECTED SPEECH RUNTIMES" FontSize="9" Foreground="{StaticResource TextMutedBrush}" />
+                    <TextBlock Text="{Binding SpeechSummary}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource StatusLockedBrush}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="USB 2.0 BANDWIDTH HEALTH" FontSize="9" Foreground="{StaticResource TextMutedBrush}" />
+                    <TextBlock Text="{Binding UsbHealthMessage}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Grid>
+        </Expander>
+    </Grid>
+</UserControl>

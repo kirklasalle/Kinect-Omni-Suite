@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net481</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platforms>x64</Platforms>
+    <LangVersion>7.3</LangVersion>
+    <RootNamespace>KinectCore.Tests</RootNamespace>
+    <AssemblyName>KinectCore.Tests</AssemblyName>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <KinectSdkDir Condition="'$(KINECTSDK10_DIR)' != ''">$(KINECTSDK10_DIR)</KinectSdkDir>
+    <KinectSdkDir Condition="'$(KinectSdkDir)' == ''">C:\Program Files\Microsoft SDKs\Kinect\v1.8\</KinectSdkDir>
+    <KinectToolkitDir Condition="'$(KINECT_TOOLKIT_DIR)' != ''">$(KINECT_TOOLKIT_DIR)</KinectToolkitDir>
+    <KinectToolkitDir Condition="'$(KinectToolkitDir)' == ''">C:\Program Files\Microsoft SDKs\Kinect\Developer Toolkit v1.8.0\</KinectToolkitDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Microsoft.Kinect">
+      <HintPath>$(KinectSdkDir)Assemblies\Microsoft.Kinect.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Microsoft.Kinect.Toolkit.Interaction">
+      <HintPath>$(KinectToolkitDir)Assemblies\Microsoft.Kinect.Toolkit.Interaction.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\KinectCore\KinectCore.csproj" />
+    <ProjectReference Include="..\..\src\KinectBridge\KinectBridge.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="$(KinectToolkitDir)Redist\amd64\FaceTrackData.dll" Link="FaceTrackData.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(KinectToolkitDir)Redist\amd64\FaceTrackLib.dll" Link="FaceTrackLib.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(KinectToolkitDir)Redist\amd64\KinectBackgroundRemoval180_64.dll" Link="KinectBackgroundRemoval180_64.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(KinectToolkitDir)Redist\amd64\KinectInteraction180_64.dll" Link="KinectInteraction180_64.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(KinectToolkitDir)Redist\amd64\KinectFusion180_64.dll" Link="KinectFusion180_64.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Assets\Anatomy\xray_head_hands.bin" Link="Assets\Anatomy\xray_head_hands.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Assets\Anatomy\xray_meta.json" Link="Assets\Anatomy\xray_meta.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Assets\Anatomy\body_segments.bin" Link="Assets\Anatomy\body_segments.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Assets\Anatomy\body_segments_meta.json" Link="Assets\Anatomy\body_segments_meta.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

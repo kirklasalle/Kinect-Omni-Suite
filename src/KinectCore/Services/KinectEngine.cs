@@ -1,0 +1,1473 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.Serialization.Json;
+using System.Threading;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using KinectCore.Models;
+using Microsoft.Kinect;
+
+namespace KinectCore.Services
+{
+    /// <summary>
+    /// Layer 1 headless Kinect engine owning sensor lifecycle, hot-plugging, stream arbitration,
+    /// capability probing, audio-reset recovery, debounced tilt motor control, Demo Sim mode,
+    /// and snapshot capture. Never references WPF UI controls.
+    /// </summary>
+    public sealed class KinectEngine : IDisposable
+    {
+        private readonly object stateLock = new object();
+        private readonly SyntheticSensorSource syntheticSource;
+        private readonly TiltMotorController tiltController;
+        private readonly BodyKineticsService bodyKineticsService = new BodyKineticsService();
+        private readonly BackgroundRemovalService backgroundRemovalService = new BackgroundRemovalService();
+        private readonly AudioBeamAndSpeechService audioSpeechService = new AudioBeamAndSpeechService();
+        private readonly AdaptiveInteractionService adaptiveInteractionService = new AdaptiveInteractionService();
+        private readonly KinectFusionService fusionService = new KinectFusionService();
+        private readonly FpsCounter colorFpsCounter = new FpsCounter();
+        private readonly FpsCounter depthFpsCounter = new FpsCounter();
+        private readonly FpsCounter skeletonFpsCounter = new FpsCounter();
+        private int activeWorkspaceIndex = 1;
+        private Skeleton[] sharedSkeletons;
+
+        private KinectSensor liveSensor;
+        private bool isDemoMode;
+        private bool disposed;
+        private bool started;
+
+        private SensorConnectionState connectionState = SensorConnectionState.Disconnected;
+        private PhysicalSetupProfile activeProfile = PhysicalSetupProfile.Desk;
+        private ColorVisualMode colorMode = ColorVisualMode.Rgb640x480Fps30;
+        private DepthResolutionMode depthResolution = DepthResolutionMode.Res640x480Fps30;
+        private DepthRenderMode depthRenderMode = DepthRenderMode.Colorized;
+        private SkeletonSmoothingPreset smoothingPreset = SkeletonSmoothingPreset.Balanced;
+
+        private bool nearModeEnabled = true;
+        private bool seatedModeEnabled = true;
+        private bool skeletonEnabled = true;
+        private bool irEmitterOff;
+        private bool tacticalCyanIrTint = true;
+
+        private SensorCapabilities capabilities = new SensorCapabilities();
+        private CameraSettingsState cameraSettings = new CameraSettingsState();
+
+        // Pre-allocated frame buffers (live hardware path)
+        private byte[] liveColorRaw;
+        private byte[] liveColorBgra;
+        private byte[] liveOverlayBgra;
+        private DepthImagePixel[] liveDepthRaw;
+        private byte[] liveDepthBgra;
+        private ColorImagePoint[] liveMappedColorPoints;
+        private byte[] demoOverlayBgra;
+
+        // Latest frames for hover ruler & snapshot capture
+        private VideoFrameBuffer latestColorFrame;
+        private DepthFrameBuffer latestDepthFrame;
+
+        // Health & accelerometer
+        private bool irWashoutWarning;
+        private bool tooNearWarning;
+        private int activeUsers;
+        private double primaryUserDistanceMeters;
+        private float accelX;
+        private float accelY = -1.0f;
+        private float accelZ;
+        private double pitchDegrees;
+        private double rollDegrees;
+        private int demoElevationAngle = -10;
+        private string statusMessage = "Initializing KinectCore...";
+        private Timer accelTimer;
+
+        public event EventHandler<VideoFrameBuffer> ColorFrameReady;
+        public event EventHandler<DepthFrameBuffer> DepthFrameReady;
+        public event EventHandler<TelemetrySnapshot> TelemetryUpdated;
+        public event EventHandler<EngineLogEntry> LogEmitted;
+        public event EventHandler<SensorCapabilities> CapabilitiesChanged;
+
+        /// <summary>
+        /// Fired whenever SkeletonStream enabled state toggles on a running sensor (SDK v1.x resets AudioStream).
+        /// Phase 2 Audio/Speech pipelines subscribe to auto-rearm seamlessly.
+        /// </summary>
+        public event EventHandler AudioResetRequired;
+
+        public KinectEngine()
+        {
+            this.capabilities = CapabilityAndEnvironmentProbe.ProbeEnvironment();
+            this.syntheticSource = new SyntheticSensorSource();
+            this.syntheticSource.FrameGenerated += this.OnSyntheticFrameGenerated;
+
+            this.tiltController = new TiltMotorController(
+                this.ApplyHardwareTiltAngle,
+                this.CanMoveTiltMotor,
+                msg => this.Log(EngineLogLevel.Warning, "TILT", msg));
+            this.tiltController.StateChanged += (s, e) => this.EmitTelemetry();
+
+            this.bodyKineticsService.LogMessage += msg => this.Log(EngineLogLevel.Info, "BODY", msg);
+            this.audioSpeechService.LogMessage += msg => this.Log(EngineLogLevel.Info, "AUDIO", msg);
+            this.fusionService.LogMessage += msg => this.Log(EngineLogLevel.Info, "FUSION", msg);
+            this.AudioResetRequired += (s, e) => this.audioSpeechService.HandleAudioResetRequired();
+        }
+
+        public BodyKineticsService BodyKinetics => this.bodyKineticsService;
+        public BackgroundRemovalService BackgroundRemoval => this.backgroundRemovalService;
+        public AudioBeamAndSpeechService AudioSpeech => this.audioSpeechService;
+        public AdaptiveInteractionService AdaptiveInteraction => this.adaptiveInteractionService;
+        public KinectFusionService Fusion => this.fusionService;
+
+        public void SetActiveWorkspace(int workspaceIndex)
+        {
+            lock (this.stateLock)
+            {
+                this.activeWorkspaceIndex = workspaceIndex;
+            }
+
+            if (this.liveSensor != null && this.liveSensor.IsRunning)
+            {
+                if (workspaceIndex == 4)
+                {
+                    this.backgroundRemovalService.Attach(this.liveSensor);
+                }
+                else
+                {
+                    this.backgroundRemovalService.Detach();
+                }
+
+                if (workspaceIndex == 6)
+                {
+                    this.adaptiveInteractionService.Attach(this.liveSensor);
+                }
+                else
+                {
+                    this.adaptiveInteractionService.Detach();
+                }
+            }
+        }
+
+        public SensorCapabilities Capabilities
+        {
+            get { lock (this.stateLock) { return this.capabilities.Clone(); } }
+        }
+
+        public CameraSettingsState CameraSettings
+        {
+            get { lock (this.stateLock) { return this.cameraSettings.Clone(); } }
+        }
+
+        public bool IsDemoMode
+        {
+            get { lock (this.stateLock) { return this.isDemoMode; } }
+        }
+
+        public SensorConnectionState ConnectionState
+        {
+            get { lock (this.stateLock) { return this.connectionState; } }
+        }
+
+        public PhysicalSetupProfile ActiveProfile
+        {
+            get { lock (this.stateLock) { return this.activeProfile; } }
+        }
+
+        public ColorVisualMode ColorMode
+        {
+            get { lock (this.stateLock) { return this.colorMode; } }
+        }
+
+        public DepthResolutionMode DepthResolution
+        {
+            get { lock (this.stateLock) { return this.depthResolution; } }
+        }
+
+        public DepthRenderMode DepthRenderMode
+        {
+            get { lock (this.stateLock) { return this.depthRenderMode; } }
+        }
+
+        public bool TacticalCyanIrTint
+        {
+            get { lock (this.stateLock) { return this.tacticalCyanIrTint; } }
+            set
+            {
+                lock (this.stateLock)
+                {
+                    this.tacticalCyanIrTint = value;
+                    this.syntheticSource.TacticalCyanIrTint = value;
+                }
+            }
+        }
+
+        public void Start(bool autoFallbackToDemo = true)
+        {
+            lock (this.stateLock)
+            {
+                if (this.started || this.disposed) return;
+                this.started = true;
+            }
+
+            this.Log(EngineLogLevel.Info, "CORE", "KinectCore v0.1 started. Speech runtimes: " + this.capabilities.InstalledSpeechSummary);
+
+            try
+            {
+                KinectSensor.KinectSensors.StatusChanged += this.OnKinectStatusChanged;
+            }
+            catch (Exception ex)
+            {
+                this.Log(EngineLogLevel.Warning, "USB", "Could not subscribe to Kinect status events: " + ex.Message);
+            }
+
+            this.accelTimer = new Timer(this.OnTelemetryPollTick, null, 250, 200);
+
+            if (!this.TryAttachConnectedLiveSensor())
+            {
+                if (autoFallbackToDemo)
+                {
+                    this.Log(EngineLogLevel.Warning, "SENSOR", "No physical Kinect connected. Entering Demo Sim Mode automatically.");
+                    this.SetDemoMode(true);
+                }
+                else
+                {
+                    this.SetConnectionState(SensorConnectionState.Disconnected, "No Kinect sensor detected. Plug in sensor or enable Demo Sim.");
+                }
+            }
+        }
+
+        public void SetDemoMode(bool enableDemo)
+        {
+            lock (this.stateLock)
+            {
+                if (this.disposed) return;
+                if (this.isDemoMode == enableDemo && (enableDemo ? this.connectionState == SensorConnectionState.DemoSynthetic : true))
+                {
+                    return;
+                }
+
+                this.isDemoMode = enableDemo;
+            }
+
+            if (enableDemo)
+            {
+                this.DetachLiveSensor();
+                this.colorFpsCounter.Reset();
+                this.depthFpsCounter.Reset();
+                this.skeletonFpsCounter.Reset();
+
+                lock (this.stateLock)
+                {
+                    this.capabilities.SensorModelName = "Demo Sim (Synthetic Kinect v1)";
+                    this.capabilities.SupportsNearMode = true;
+                    this.capabilities.SupportsInfraredEmitterToggle = true;
+                    this.capabilities.SupportsCameraSettings = true;
+                    this.capabilities.MinElevationAngle = -27;
+                    this.capabilities.MaxElevationAngle = 27;
+
+                    this.syntheticSource.ColorMode = this.colorMode;
+                    this.syntheticSource.DepthResolution = this.depthResolution;
+                    this.syntheticSource.DepthRenderMode = this.depthRenderMode == DepthRenderMode.CoordinateMappedOverlay
+                        ? DepthRenderMode.Colorized
+                        : this.depthRenderMode;
+                    this.syntheticSource.NearModeEnabled = this.nearModeEnabled;
+                    this.syntheticSource.IrEmitterOff = this.irEmitterOff;
+                    this.syntheticSource.TacticalCyanIrTint = this.tacticalCyanIrTint;
+                    this.syntheticSource.ElevationAngle = this.demoElevationAngle;
+                }
+
+                this.tiltController.ConfigureBounds(-27, 27, this.demoElevationAngle);
+                this.syntheticSource.Start();
+                this.CapabilitiesChanged?.Invoke(this, this.Capabilities);
+                this.SetConnectionState(SensorConnectionState.DemoSynthetic, "Demo Sim active — synthetic 30 Hz streams");
+                this.Log(EngineLogLevel.Info, "SIM", "Synthetic 30 Hz Demo Sim started.");
+            }
+            else
+            {
+                this.syntheticSource.Stop();
+                this.colorFpsCounter.Reset();
+                this.depthFpsCounter.Reset();
+                this.skeletonFpsCounter.Reset();
+
+                if (!this.TryAttachConnectedLiveSensor())
+                {
+                    this.capabilities = CapabilityAndEnvironmentProbe.ProbeEnvironment();
+                    this.CapabilitiesChanged?.Invoke(this, this.Capabilities);
+                    this.SetConnectionState(SensorConnectionState.Disconnected, "No live Kinect detected. Connect sensor or re-enable Demo Sim.");
+                    this.Log(EngineLogLevel.Warning, "SENSOR", "Demo Sim stopped; no live Kinect sensor found.");
+                }
+            }
+        }
+
+        public void ApplyProfile(PhysicalSetupProfile profile)
+        {
+            ProfileConfiguration cfg = SetupProfilePresets.Get(profile);
+            bool skeletonChanged;
+
+            lock (this.stateLock)
+            {
+                skeletonChanged = this.skeletonEnabled != cfg.SkeletonEnabled;
+                this.activeProfile = profile;
+                this.nearModeEnabled = cfg.NearModeEnabled;
+                this.seatedModeEnabled = cfg.SeatedModeEnabled;
+                this.skeletonEnabled = cfg.SkeletonEnabled;
+                this.colorMode = cfg.ColorMode;
+                this.depthResolution = cfg.DepthResolution;
+                this.smoothingPreset = cfg.SmoothingPreset;
+
+                this.syntheticSource.NearModeEnabled = cfg.NearModeEnabled;
+                this.syntheticSource.ColorMode = cfg.ColorMode;
+                this.syntheticSource.DepthResolution = cfg.DepthResolution;
+            }
+
+            this.ApplyLiveStreamConfiguration(skeletonChanged);
+            this.tiltController.RequestAngle(cfg.RecommendedTiltAngle);
+            this.Log(EngineLogLevel.Info, "PROFILE", string.Format("Switched to {0}: {1}", cfg.DisplayName, cfg.Summary));
+            this.EmitTelemetry();
+        }
+
+        public void SetColorMode(ColorVisualMode mode)
+        {
+            lock (this.stateLock)
+            {
+                if (this.colorMode == mode) return;
+                this.colorMode = mode;
+                this.syntheticSource.ColorMode = mode;
+            }
+
+            this.ApplyLiveColorStream();
+            string note = mode == ColorVisualMode.Infrared640x480Fps30
+                ? "Active IR engaged (RGB paused — mutually exclusive imager; emitter speckles visible when IR ON)"
+                : "Color mode set to " + mode;
+            this.Log(mode == ColorVisualMode.Infrared640x480Fps30 ? EngineLogLevel.Warning : EngineLogLevel.Info, "STREAM", note);
+            this.EmitTelemetry();
+        }
+
+        public void SetDepthResolution(DepthResolutionMode resolution)
+        {
+            lock (this.stateLock)
+            {
+                if (this.depthResolution == resolution) return;
+                this.depthResolution = resolution;
+                this.syntheticSource.DepthResolution = resolution;
+            }
+
+            this.ApplyLiveDepthStream();
+            this.Log(EngineLogLevel.Info, "STREAM", "Depth resolution set to " + resolution);
+            this.EmitTelemetry();
+        }
+
+        public void SetDepthRenderMode(DepthRenderMode mode)
+        {
+            lock (this.stateLock)
+            {
+                this.depthRenderMode = mode;
+                this.syntheticSource.DepthRenderMode = mode == DepthRenderMode.CoordinateMappedOverlay
+                    ? DepthRenderMode.Colorized
+                    : mode;
+            }
+
+            this.Log(EngineLogLevel.Info, "VIEW", "Depth render mode: " + mode);
+            this.EmitTelemetry();
+        }
+
+        public void SetNearMode(bool enabled)
+        {
+            lock (this.stateLock)
+            {
+                if (this.nearModeEnabled == enabled) return;
+                this.nearModeEnabled = enabled;
+                this.syntheticSource.NearModeEnabled = enabled;
+            }
+
+            var sensor = this.liveSensor;
+            if (sensor != null && sensor.IsRunning && sensor.DepthStream.IsEnabled)
+            {
+                try
+                {
+                    sensor.DepthStream.Range = enabled ? DepthRange.Near : DepthRange.Default;
+                }
+                catch (InvalidOperationException)
+                {
+                    lock (this.stateLock)
+                    {
+                        this.nearModeEnabled = false;
+                        this.capabilities.SupportsNearMode = false;
+                    }
+                    this.Log(EngineLogLevel.Warning, "CAP", "Near Mode not supported by this sensor (Xbox 360 Kinect).");
+                    this.CapabilitiesChanged?.Invoke(this, this.Capabilities);
+                }
+            }
+
+            this.EmitTelemetry();
+        }
+
+        public void SetSeatedMode(bool enabled)
+        {
+            lock (this.stateLock)
+            {
+                this.seatedModeEnabled = enabled;
+            }
+
+            this.ApplyLiveSkeletonStream(forceAudioResetCheck: false);
+            this.Log(EngineLogLevel.Info, "SKELETON", enabled ? "Seated Mode ON (10 upper joints; no Spine/Hip)." : "Standing Mode ON (20 joints).");
+            this.EmitTelemetry();
+        }
+
+        public void SetSkeletonEnabled(bool enabled)
+        {
+            bool changed;
+            lock (this.stateLock)
+            {
+                changed = this.skeletonEnabled != enabled;
+                this.skeletonEnabled = enabled;
+            }
+
+            this.ApplyLiveSkeletonStream(forceAudioResetCheck: changed);
+            this.EmitTelemetry();
+        }
+
+        public void SetIrEmitterOff(bool off)
+        {
+            lock (this.stateLock)
+            {
+                this.irEmitterOff = off;
+                this.syntheticSource.IrEmitterOff = off;
+            }
+
+            var sensor = this.liveSensor;
+            if (sensor != null && sensor.IsRunning)
+            {
+                try
+                {
+                    sensor.ForceInfraredEmitterOff = off;
+                }
+                catch (InvalidOperationException)
+                {
+                    lock (this.stateLock)
+                    {
+                        this.irEmitterOff = false;
+                        this.capabilities.SupportsInfraredEmitterToggle = false;
+                    }
+                    this.Log(EngineLogLevel.Warning, "CAP", "IR emitter toggle not supported by this sensor.");
+                    this.CapabilitiesChanged?.Invoke(this, this.Capabilities);
+                }
+            }
+
+            this.Log(off ? EngineLogLevel.Warning : EngineLogLevel.Info, "IR", off ? "IR Emitter forced OFF (Depth disabled until restored)." : "IR Emitter restored ON.");
+            this.EmitTelemetry();
+        }
+
+        public void SetSmoothingPreset(SkeletonSmoothingPreset preset)
+        {
+            lock (this.stateLock)
+            {
+                this.smoothingPreset = preset;
+            }
+
+            this.ApplyLiveSkeletonStream(forceAudioResetCheck: false);
+            this.Log(EngineLogLevel.Info, "SKELETON", "Smoothing preset: " + preset);
+        }
+
+        public void RequestTiltAngle(int angleDegrees)
+        {
+            this.tiltController.RequestAngle(angleDegrees);
+        }
+
+        public void ApplyCameraSettings(CameraSettingsState settings)
+        {
+            if (settings == null) return;
+
+            lock (this.stateLock)
+            {
+                this.cameraSettings = settings.Clone();
+            }
+
+            var sensor = this.liveSensor;
+            if (sensor == null || !sensor.IsRunning) return;
+
+            try
+            {
+                ColorCameraSettings cs = sensor.ColorStream.CameraSettings;
+                if (cs == null) return;
+
+                cs.AutoExposure = settings.AutoExposure;
+                if (!settings.AutoExposure)
+                {
+                    cs.ExposureTime = Math.Max(cs.MinExposureTime, Math.Min(cs.MaxExposureTime, settings.ExposureTime));
+                    cs.Gain = Math.Max(cs.MinGain, Math.Min(cs.MaxGain, settings.Gain));
+                }
+
+                cs.AutoWhiteBalance = settings.AutoWhiteBalance;
+                if (!settings.AutoWhiteBalance)
+                {
+                    cs.WhiteBalance = Math.Max(cs.MinWhiteBalance, Math.Min(cs.MaxWhiteBalance, settings.WhiteBalance));
+                }
+
+                cs.BacklightCompensationMode = (BacklightCompensationMode)settings.BacklightCompensationMode;
+                cs.PowerLineFrequency = (PowerLineFrequency)settings.PowerLineFrequency;
+                cs.Brightness = Math.Max(cs.MinBrightness, Math.Min(cs.MaxBrightness, settings.Brightness));
+                cs.Contrast = Math.Max(cs.MinContrast, Math.Min(cs.MaxContrast, settings.Contrast));
+                cs.Saturation = Math.Max(cs.MinSaturation, Math.Min(cs.MaxSaturation, settings.Saturation));
+                cs.Sharpness = Math.Max(cs.MinSharpness, Math.Min(cs.MaxSharpness, settings.Sharpness));
+                cs.Gamma = Math.Max(cs.MinGamma, Math.Min(cs.MaxGamma, settings.Gamma));
+            }
+            catch (Exception ex)
+            {
+                this.Log(EngineLogLevel.Warning, "CAMERA", "Could not apply camera setting: " + ex.Message);
+            }
+        }
+
+        public DepthRulerReading MeasureDepthPoint(int x, int y)
+        {
+            DepthFrameBuffer snapshot;
+            KinectSensor sensor;
+            DepthImageFormat format;
+
+            lock (this.stateLock)
+            {
+                snapshot = this.latestDepthFrame;
+                sensor = this.liveSensor;
+                format = this.depthResolution == DepthResolutionMode.Res320x240Fps30
+                    ? DepthImageFormat.Resolution320x240Fps30
+                    : DepthImageFormat.Resolution640x480Fps30;
+            }
+
+            return DepthProcessor.ComputeDepthRuler(snapshot, x, y, sensor, format);
+        }
+
+        public SnapshotResult SaveSnapshot(string outputDirectory)
+        {
+            var result = new SnapshotResult();
+            try
+            {
+                Directory.CreateDirectory(outputDirectory);
+                string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
+
+                VideoFrameBuffer colorCopy;
+                DepthFrameBuffer depthCopy;
+                lock (this.stateLock)
+                {
+                    colorCopy = CloneVideoFrame(this.latestColorFrame);
+                    depthCopy = CloneDepthFrame(this.latestDepthFrame);
+                }
+
+                if (colorCopy != null && colorCopy.Bgra32Pixels != null)
+                {
+                    string colorFile = Path.Combine(outputDirectory, string.Format("kinect_{0}_{1}.png", stamp, colorCopy.IsInfrared ? "ir" : "rgb"));
+                    SaveBgra32Png(colorCopy.Bgra32Pixels, colorCopy.Width, colorCopy.Height, colorFile);
+                    result.ColorPath = colorFile;
+                }
+
+                if (depthCopy != null && depthCopy.Bgra32Pixels != null)
+                {
+                    string depthFile = Path.Combine(outputDirectory, string.Format("kinect_{0}_depth.png", stamp));
+                    SaveBgra32Png(depthCopy.Bgra32Pixels, depthCopy.Width, depthCopy.Height, depthFile);
+                    result.DepthPath = depthFile;
+                }
+
+                string jsonFile = Path.Combine(outputDirectory, string.Format("kinect_{0}_telemetry.json", stamp));
+                TelemetrySnapshot telemetry = this.BuildTelemetrySnapshot();
+                using (var fs = File.Create(jsonFile))
+                {
+                    var serializer = new DataContractJsonSerializer(typeof(TelemetrySnapshot));
+                    serializer.WriteObject(fs, telemetry);
+                }
+                result.TelemetryPath = jsonFile;
+
+                result.Succeeded = true;
+                result.Message = "Snapshot saved: " + stamp;
+                this.Log(EngineLogLevel.Info, "CAPTURE", result.Message);
+            }
+            catch (Exception ex)
+            {
+                result.Succeeded = false;
+                result.Message = "Snapshot failed: " + ex.Message;
+                this.Log(EngineLogLevel.Fault, "CAPTURE", result.Message);
+            }
+
+            return result;
+        }
+
+        public TelemetrySnapshot BuildTelemetrySnapshot()
+        {
+            lock (this.stateLock)
+            {
+                double memMb = Process.GetCurrentProcess().WorkingSet64 / (1024.0 * 1024.0);
+                double colorFps = this.colorFpsCounter.CurrentFps;
+                double depthFps = this.depthFpsCounter.CurrentFps;
+                double skelFps = this.skeletonFpsCounter.CurrentFps;
+                bool streaming = this.isDemoMode || (this.liveSensor != null && this.liveSensor.IsRunning);
+
+                string usbMsg;
+                UsbHealthLevel usbLevel = CapabilityAndEnvironmentProbe.EvaluateUsbHealth(
+                    this.isDemoMode, streaming, this.colorMode, this.depthResolution, colorFps, depthFps, out usbMsg);
+                this.capabilities.UsbHealthLevel = usbLevel;
+                this.capabilities.UsbHealthMessage = usbMsg;
+
+                return new TelemetrySnapshot
+                {
+                    ConnectionState = this.connectionState,
+                    ActiveProfile = this.activeProfile,
+                    ColorMode = this.colorMode,
+                    DepthResolution = this.depthResolution,
+                    DepthRenderMode = this.depthRenderMode,
+                    ColorFps = colorFps,
+                    DepthFps = depthFps,
+                    SkeletonFps = skelFps,
+                    ActiveUsers = this.activeUsers,
+                    PrimaryUserDistanceMeters = this.primaryUserDistanceMeters,
+                    ElevationAngle = this.tiltController.CurrentAngle,
+                    TargetElevationAngle = this.tiltController.TargetAngle,
+                    IsTiltCoolingDown = this.tiltController.IsCoolingDown,
+                    TiltCooldownRemainingMs = this.tiltController.CooldownRemainingMs,
+                    AccelX = this.accelX,
+                    AccelY = this.accelY,
+                    AccelZ = this.accelZ,
+                    PitchDegrees = this.pitchDegrees,
+                    RollDegrees = this.rollDegrees,
+                    NearModeEnabled = this.nearModeEnabled,
+                    SeatedModeEnabled = this.seatedModeEnabled,
+                    SkeletonEnabled = this.skeletonEnabled,
+                    IrEmitterOff = this.irEmitterOff,
+                    IrWashoutWarning = this.irWashoutWarning,
+                    TooNearWarning = this.tooNearWarning,
+                    UsbHealthLevel = usbLevel,
+                    UsbHealthMessage = usbMsg,
+                    MemoryMb = memMb,
+                    StatusMessage = this.statusMessage
+                };
+            }
+        }
+
+        private bool TryAttachConnectedLiveSensor()
+        {
+            KinectSensor candidate = null;
+            try
+            {
+                foreach (KinectSensor sensor in KinectSensor.KinectSensors)
+                {
+                    if (sensor.Status == KinectStatus.Connected)
+                    {
+                        candidate = sensor;
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                this.Log(EngineLogLevel.Warning, "SENSOR", "Kinect enumeration error: " + ex.Message);
+                return false;
+            }
+
+            if (candidate == null)
+            {
+                return false;
+            }
+
+            return this.AttachLiveSensor(candidate);
+        }
+
+        private bool AttachLiveSensor(KinectSensor sensor)
+        {
+            this.DetachLiveSensor();
+            this.syntheticSource.Stop();
+
+            lock (this.stateLock)
+            {
+                this.isDemoMode = false;
+                this.liveSensor = sensor;
+            }
+
+            this.SetConnectionState(SensorConnectionState.Initializing, "Starting Kinect sensor...");
+
+            try
+            {
+                this.ApplyLiveStreamConfiguration(forceAudioResetCheck: false);
+                sensor.ColorFrameReady += this.OnLiveColorFrameReady;
+                sensor.DepthFrameReady += this.OnLiveDepthFrameReady;
+                sensor.SkeletonFrameReady += this.OnLiveSkeletonFrameReady;
+                sensor.AllFramesReady += this.OnLiveAllFramesReady;
+                sensor.Start();
+                this.audioSpeechService.Attach(sensor);
+                if (this.activeWorkspaceIndex == 4) this.backgroundRemovalService.Attach(sensor);
+                if (this.activeWorkspaceIndex == 6) this.adaptiveInteractionService.Attach(sensor);
+
+                SensorCapabilities probed = CapabilityAndEnvironmentProbe.ProbeSensor(sensor);
+                int currentTilt = 0;
+                try { currentTilt = sensor.ElevationAngle; } catch { }
+
+                lock (this.stateLock)
+                {
+                    this.capabilities = probed;
+                }
+
+                this.tiltController.ConfigureBounds(probed.MinElevationAngle, probed.MaxElevationAngle, currentTilt);
+                this.ReadLiveCameraSettings(sensor);
+                this.CapabilitiesChanged?.Invoke(this, probed.Clone());
+                this.SetConnectionState(SensorConnectionState.Connected, "Live: " + probed.SensorModelName);
+                this.Log(EngineLogLevel.Info, "SENSOR", "Connected to " + probed.SensorModelName + " (" + probed.UniqueKinectId + ")");
+                return true;
+            }
+            catch (IOException ex)
+            {
+                this.DetachLiveSensor();
+                this.SetConnectionState(SensorConnectionState.AppConflict, "Sensor is in use by another app (IOException).");
+                this.Log(EngineLogLevel.Fault, "SENSOR", "App conflict: " + ex.Message);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                this.DetachLiveSensor();
+                this.SetConnectionState(SensorConnectionState.Error, "Sensor start failed: " + ex.Message);
+                this.Log(EngineLogLevel.Fault, "SENSOR", "Failed to start Kinect: " + ex.Message);
+                return false;
+            }
+        }
+
+        private void DetachLiveSensor()
+        {
+            KinectSensor sensor;
+            lock (this.stateLock)
+            {
+                sensor = this.liveSensor;
+                this.liveSensor = null;
+            }
+
+            if (sensor == null) return;
+
+            this.audioSpeechService.Detach();
+            this.backgroundRemovalService.Detach();
+            this.adaptiveInteractionService.Detach();
+            this.bodyKineticsService.ResetFaceTrackers();
+
+            try
+            {
+                sensor.ColorFrameReady -= this.OnLiveColorFrameReady;
+                sensor.DepthFrameReady -= this.OnLiveDepthFrameReady;
+                sensor.SkeletonFrameReady -= this.OnLiveSkeletonFrameReady;
+                sensor.AllFramesReady -= this.OnLiveAllFramesReady;
+                if (sensor.IsRunning)
+                {
+                    sensor.Stop();
+                }
+            }
+            catch (Exception ex)
+            {
+                this.Log(EngineLogLevel.Warning, "SENSOR", "Error detaching sensor: " + ex.Message);
+            }
+        }
+
+        private void ApplyLiveStreamConfiguration(bool forceAudioResetCheck)
+        {
+            this.ApplyLiveColorStream();
+            this.ApplyLiveDepthStream();
+            this.ApplyLiveSkeletonStream(forceAudioResetCheck);
+        }
+
+        private void ApplyLiveColorStream()
+        {
+            var sensor = this.liveSensor;
+            if (sensor == null) return;
+
+            ColorVisualMode mode;
+            lock (this.stateLock) { mode = this.colorMode; }
+
+            try
+            {
+                if (mode == ColorVisualMode.Off)
+                {
+                    if (sensor.ColorStream.IsEnabled) sensor.ColorStream.Disable();
+                    return;
+                }
+
+                ColorImageFormat fmt;
+                switch (mode)
+                {
+                    case ColorVisualMode.Rgb1280x960Fps12:
+                        fmt = ColorImageFormat.RgbResolution1280x960Fps12;
+                        break;
+                    case ColorVisualMode.Infrared640x480Fps30:
+                        fmt = ColorImageFormat.InfraredResolution640x480Fps30;
+                        break;
+                    default:
+                        fmt = ColorImageFormat.RgbResolution640x480Fps30;
+                        break;
+                }
+
+                sensor.ColorStream.Enable(fmt);
+            }
+            catch (InvalidOperationException ex)
+            {
+                this.Log(EngineLogLevel.Warning, "STREAM", "Color stream switch skipped: " + ex.Message);
+            }
+        }
+
+        private void ApplyLiveDepthStream()
+        {
+            var sensor = this.liveSensor;
+            if (sensor == null) return;
+
+            DepthResolutionMode res;
+            bool near;
+            lock (this.stateLock)
+            {
+                res = this.depthResolution;
+                near = this.nearModeEnabled;
+            }
+
+            try
+            {
+                DepthImageFormat fmt = res == DepthResolutionMode.Res320x240Fps30
+                    ? DepthImageFormat.Resolution320x240Fps30
+                    : DepthImageFormat.Resolution640x480Fps30;
+                sensor.DepthStream.Enable(fmt);
+
+                try
+                {
+                    sensor.DepthStream.Range = near ? DepthRange.Near : DepthRange.Default;
+                }
+                catch (InvalidOperationException)
+                {
+                    lock (this.stateLock)
+                    {
+                        this.nearModeEnabled = false;
+                        this.capabilities.SupportsNearMode = false;
+                    }
+                }
+            }
+            catch (InvalidOperationException ex)
+            {
+                this.Log(EngineLogLevel.Warning, "STREAM", "Depth stream switch skipped: " + ex.Message);
+            }
+        }
+
+        private void ApplyLiveSkeletonStream(bool forceAudioResetCheck)
+        {
+            var sensor = this.liveSensor;
+            bool enabled;
+            bool seated;
+            SkeletonSmoothingPreset preset;
+
+            lock (this.stateLock)
+            {
+                enabled = this.skeletonEnabled;
+                seated = this.seatedModeEnabled;
+                preset = this.smoothingPreset;
+            }
+
+            bool raiseAudioReset = forceAudioResetCheck;
+
+            if (sensor != null)
+            {
+                try
+                {
+                    bool wasEnabled = sensor.SkeletonStream.IsEnabled;
+                    if (wasEnabled != enabled)
+                    {
+                        raiseAudioReset = true;
+                    }
+
+                    if (enabled)
+                    {
+                        sensor.SkeletonStream.Enable(SetupProfilePresets.GetSmoothingParameters(preset));
+                        sensor.SkeletonStream.TrackingMode = seated
+                            ? SkeletonTrackingMode.Seated
+                            : SkeletonTrackingMode.Default;
+                        sensor.SkeletonStream.EnableTrackingInNearRange = true;
+                    }
+                    else if (wasEnabled)
+                    {
+                        sensor.SkeletonStream.Disable();
+                    }
+                }
+                catch (InvalidOperationException ex)
+                {
+                    this.Log(EngineLogLevel.Warning, "SKELETON", "Skeleton stream switch skipped: " + ex.Message);
+                }
+            }
+
+            // Risk Register #1 mitigation: always notify Audio/Speech pipelines to re-arm.
+            if (raiseAudioReset)
+            {
+                this.Log(EngineLogLevel.Warning, "AUDIO", "Skeleton state changed — firing AudioResetRequired recovery signal.");
+                this.AudioResetRequired?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        private void ReadLiveCameraSettings(KinectSensor sensor)
+        {
+            try
+            {
+                ColorCameraSettings cs = sensor.ColorStream.CameraSettings;
+                if (cs == null) return;
+
+                lock (this.stateLock)
+                {
+                    this.cameraSettings = new CameraSettingsState
+                    {
+                        AutoExposure = cs.AutoExposure,
+                        ExposureTime = cs.ExposureTime,
+                        MinExposureTime = cs.MinExposureTime,
+                        MaxExposureTime = cs.MaxExposureTime,
+                        Gain = cs.Gain,
+                        MinGain = cs.MinGain,
+                        MaxGain = cs.MaxGain,
+                        AutoWhiteBalance = cs.AutoWhiteBalance,
+                        WhiteBalance = cs.WhiteBalance,
+                        MinWhiteBalance = cs.MinWhiteBalance,
+                        MaxWhiteBalance = cs.MaxWhiteBalance,
+                        BacklightCompensationMode = (int)cs.BacklightCompensationMode,
+                        PowerLineFrequency = (int)cs.PowerLineFrequency,
+                        Brightness = cs.Brightness,
+                        MinBrightness = cs.MinBrightness,
+                        MaxBrightness = cs.MaxBrightness,
+                        Contrast = cs.Contrast,
+                        MinContrast = cs.MinContrast,
+                        MaxContrast = cs.MaxContrast,
+                        Saturation = cs.Saturation,
+                        MinSaturation = cs.MinSaturation,
+                        MaxSaturation = cs.MaxSaturation,
+                        Sharpness = cs.Sharpness,
+                        MinSharpness = cs.MinSharpness,
+                        MaxSharpness = cs.MaxSharpness,
+                        Gamma = cs.Gamma,
+                        MinGamma = cs.MinGamma,
+                        MaxGamma = cs.MaxGamma
+                    };
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // Unsupported on Xbox 360 Kinect.
+            }
+        }
+
+        private void OnKinectStatusChanged(object sender, StatusChangedEventArgs e)
+        {
+            this.Log(EngineLogLevel.Info, "HOTPLUG", string.Format("Sensor status changed: {0} ({1})", e.Status, e.Sensor?.UniqueKinectId));
+
+            if (e.Status == KinectStatus.Connected && (this.liveSensor == null || this.isDemoMode))
+            {
+                this.AttachLiveSensor(e.Sensor);
+            }
+            else if (e.Sensor == this.liveSensor && e.Status != KinectStatus.Connected)
+            {
+                this.DetachLiveSensor();
+                this.SetConnectionState(SensorConnectionState.Disconnected, "Kinect disconnected (" + e.Status + ").");
+            }
+        }
+
+        private void OnLiveColorFrameReady(object sender, ColorImageFrameReadyEventArgs e)
+        {
+            using (ColorImageFrame frame = e.OpenColorImageFrame())
+            {
+                if (frame == null) return;
+
+                int w = frame.Width;
+                int h = frame.Height;
+                bool isIr = frame.Format == ColorImageFormat.InfraredResolution640x480Fps30;
+
+                if (this.liveColorRaw == null || this.liveColorRaw.Length != frame.PixelDataLength)
+                {
+                    this.liveColorRaw = new byte[frame.PixelDataLength];
+                }
+                if (this.liveColorBgra == null || this.liveColorBgra.Length != w * h * 4)
+                {
+                    this.liveColorBgra = new byte[w * h * 4];
+                }
+
+                frame.CopyPixelDataTo(this.liveColorRaw);
+
+                bool cyanTint;
+                DepthRenderMode renderMode;
+                lock (this.stateLock)
+                {
+                    cyanTint = this.tacticalCyanIrTint;
+                    renderMode = this.depthRenderMode;
+                }
+
+                if (isIr)
+                {
+                    DepthProcessor.ConvertInfraredToBgra32(this.liveColorRaw, w, h, this.liveColorBgra, cyanTint);
+                }
+                else
+                {
+                    Buffer.BlockCopy(this.liveColorRaw, 0, this.liveColorBgra, 0, Math.Min(this.liveColorRaw.Length, this.liveColorBgra.Length));
+                    // Force opaque alpha channel for WPF Bgra32 rendering.
+                    for (int i = 3; i < this.liveColorBgra.Length; i += 4)
+                    {
+                        this.liveColorBgra[i] = 0xFF;
+                    }
+                }
+
+                byte[] outputBytes = this.liveColorBgra;
+                if (!isIr && renderMode == DepthRenderMode.CoordinateMappedOverlay && this.liveDepthRaw != null && this.liveSensor != null)
+                {
+                    if (this.liveOverlayBgra == null || this.liveOverlayBgra.Length != w * h * 4)
+                    {
+                        this.liveOverlayBgra = new byte[w * h * 4];
+                    }
+
+                    DepthFrameBuffer latestDepth = this.latestDepthFrame;
+                    if (latestDepth != null)
+                    {
+                        try
+                        {
+                            if (this.liveMappedColorPoints == null || this.liveMappedColorPoints.Length != latestDepth.RawPixels.Length)
+                            {
+                                this.liveMappedColorPoints = new ColorImagePoint[latestDepth.RawPixels.Length];
+                            }
+
+                            DepthImageFormat dFmt = latestDepth.Width == 320
+                                ? DepthImageFormat.Resolution320x240Fps30
+                                : DepthImageFormat.Resolution640x480Fps30;
+
+                            this.liveSensor.CoordinateMapper.MapDepthFrameToColorFrame(
+                                dFmt, latestDepth.RawPixels, frame.Format, this.liveMappedColorPoints);
+
+                            DepthProcessor.RenderCoordinateOverlay(
+                                this.liveColorBgra, w, h,
+                                latestDepth.RawPixels, latestDepth.Width, latestDepth.Height,
+                                this.liveMappedColorPoints,
+                                latestDepth.MinDepthMm, latestDepth.MaxDepthMm,
+                                this.liveOverlayBgra);
+                            outputBytes = this.liveOverlayBgra;
+                        }
+                        catch
+                        {
+                            outputBytes = this.liveColorBgra;
+                        }
+                    }
+                }
+
+                this.colorFpsCounter.Tick();
+
+                var videoFrame = new VideoFrameBuffer
+                {
+                    Width = w,
+                    Height = h,
+                    Bgra32Pixels = outputBytes,
+                    TimestampMs = frame.Timestamp,
+                    IsInfrared = isIr,
+                    FrameNumber = frame.FrameNumber
+                };
+
+                lock (this.stateLock) { this.latestColorFrame = videoFrame; }
+                this.ColorFrameReady?.Invoke(this, videoFrame);
+            }
+        }
+
+        private void OnLiveDepthFrameReady(object sender, DepthImageFrameReadyEventArgs e)
+        {
+            using (DepthImageFrame frame = e.OpenDepthImageFrame())
+            {
+                if (frame == null) return;
+
+                int w = frame.Width;
+                int h = frame.Height;
+                int count = w * h;
+
+                if (this.liveDepthRaw == null || this.liveDepthRaw.Length != count)
+                {
+                    this.liveDepthRaw = new DepthImagePixel[count];
+                    this.liveDepthBgra = new byte[count * 4];
+                }
+
+                frame.CopyDepthImagePixelDataTo(this.liveDepthRaw);
+
+                DepthRenderMode renderMode;
+                lock (this.stateLock) { renderMode = this.depthRenderMode; }
+
+                int minMm = frame.MinDepth;
+                int maxMm = frame.MaxDepth;
+                DepthHealthMetrics health = DepthProcessor.AnalyzeDepthHealth(this.liveDepthRaw, minMm, maxMm);
+                DepthProcessor.RenderDepthToBgra32(
+                    this.liveDepthRaw, w, h, minMm, maxMm,
+                    renderMode == DepthRenderMode.CoordinateMappedOverlay ? DepthRenderMode.Colorized : renderMode,
+                    this.liveDepthBgra);
+
+                this.depthFpsCounter.Tick();
+
+                var depthFrame = new DepthFrameBuffer
+                {
+                    Width = w,
+                    Height = h,
+                    RawPixels = this.liveDepthRaw,
+                    Bgra32Pixels = this.liveDepthBgra,
+                    MinDepthMm = minMm,
+                    MaxDepthMm = maxMm,
+                    TimestampMs = frame.Timestamp,
+                    FrameNumber = frame.FrameNumber,
+                    TooNearRatio = health.TooNearRatio,
+                    InvalidRatio = health.InvalidRatio,
+                    ActivePlayerCount = health.ActivePlayerCount,
+                    PrimaryUserDistanceMeters = health.PrimaryUserDistanceMeters
+                };
+
+                lock (this.stateLock)
+                {
+                    this.latestDepthFrame = depthFrame;
+                    this.irWashoutWarning = health.IrWashoutWarning;
+                    this.tooNearWarning = health.TooNearWarning;
+                    this.activeUsers = health.ActivePlayerCount;
+                    this.primaryUserDistanceMeters = health.PrimaryUserDistanceMeters;
+                }
+
+                this.DepthFrameReady?.Invoke(this, depthFrame);
+            }
+        }
+
+        private void OnLiveSkeletonFrameReady(object sender, SkeletonFrameReadyEventArgs e)
+        {
+            using (SkeletonFrame frame = e.OpenSkeletonFrame())
+            {
+                if (frame != null)
+                {
+                    this.skeletonFpsCounter.Tick();
+                }
+            }
+        }
+
+        private void OnLiveAllFramesReady(object sender, AllFramesReadyEventArgs e)
+        {
+            var sensor = this.liveSensor;
+            if (sensor == null || !sensor.IsRunning) return;
+
+            int ws;
+            bool washout;
+            double dist;
+            Vector4 acc;
+            lock (this.stateLock)
+            {
+                ws = this.activeWorkspaceIndex;
+                washout = this.irWashoutWarning;
+                dist = this.primaryUserDistanceMeters;
+                acc = new Vector4 { X = this.accelX, Y = this.accelY, Z = this.accelZ };
+            }
+
+            if (ws != 2 && ws != 3 && ws != 4 && ws != 6) return;
+
+            using (ColorImageFrame cFrame = e.OpenColorImageFrame())
+            using (DepthImageFrame dFrame = e.OpenDepthImageFrame())
+            using (SkeletonFrame sFrame = e.OpenSkeletonFrame())
+            {
+                if (ws == 2 && sFrame != null)
+                {
+                    this.bodyKineticsService.ProcessLiveFrames(sensor, cFrame, dFrame, sFrame, runFaceTracking: true);
+                }
+                else if (ws == 3 && dFrame != null)
+                {
+                    this.fusionService.ProcessLiveDepth(dFrame);
+                }
+                else if (ws == 4)
+                {
+                    this.backgroundRemovalService.ProcessLive(dFrame, cFrame, sFrame);
+                }
+                else if (ws == 6 && dFrame != null)
+                {
+                    if (sFrame != null)
+                    {
+                        if (this.sharedSkeletons == null || this.sharedSkeletons.Length != sFrame.SkeletonArrayLength)
+                        {
+                            this.sharedSkeletons = new Skeleton[sFrame.SkeletonArrayLength];
+                        }
+                        sFrame.CopySkeletonDataTo(this.sharedSkeletons);
+                    }
+                    this.adaptiveInteractionService.ProcessLive(dFrame, this.sharedSkeletons, acc, dist, washout);
+                }
+            }
+        }
+
+        private void OnSyntheticFrameGenerated(VideoFrameBuffer colorFrame, DepthFrameBuffer depthFrame)
+        {
+            if (depthFrame != null)
+            {
+                this.depthFpsCounter.Tick();
+                lock (this.stateLock)
+                {
+                    this.latestDepthFrame = depthFrame;
+                    this.irWashoutWarning = depthFrame.InvalidRatio > 0.85;
+                    this.tooNearWarning = depthFrame.TooNearRatio > 0.12;
+                    this.activeUsers = depthFrame.ActivePlayerCount;
+                    this.primaryUserDistanceMeters = depthFrame.PrimaryUserDistanceMeters;
+                }
+                this.DepthFrameReady?.Invoke(this, depthFrame);
+            }
+
+            if (colorFrame != null)
+            {
+                DepthRenderMode mode;
+                lock (this.stateLock) { mode = this.depthRenderMode; }
+
+                if (!colorFrame.IsInfrared && mode == DepthRenderMode.CoordinateMappedOverlay && depthFrame != null)
+                {
+                    if (this.demoOverlayBgra == null || this.demoOverlayBgra.Length != colorFrame.Bgra32Pixels.Length)
+                    {
+                        this.demoOverlayBgra = new byte[colorFrame.Bgra32Pixels.Length];
+                    }
+                    DepthProcessor.RenderCoordinateOverlay(
+                        colorFrame.Bgra32Pixels, colorFrame.Width, colorFrame.Height,
+                        depthFrame.RawPixels, depthFrame.Width, depthFrame.Height,
+                        null, depthFrame.MinDepthMm, depthFrame.MaxDepthMm, this.demoOverlayBgra);
+                    colorFrame.Bgra32Pixels = this.demoOverlayBgra;
+                }
+
+                this.colorFpsCounter.Tick();
+                if (this.skeletonEnabled)
+                {
+                    this.skeletonFpsCounter.Tick();
+                }
+
+                lock (this.stateLock) { this.latestColorFrame = colorFrame; }
+                this.ColorFrameReady?.Invoke(this, colorFrame);
+            }
+
+            int ws;
+            bool washout;
+            lock (this.stateLock)
+            {
+                ws = this.activeWorkspaceIndex;
+                washout = this.irWashoutWarning;
+            }
+
+            if (ws == 2)
+            {
+                this.bodyKineticsService.GenerateSyntheticBodyFrame(0.033);
+            }
+            else if (ws == 3)
+            {
+                this.fusionService.PollSyntheticPreview(0.033);
+            }
+            else if (ws == 4)
+            {
+                this.backgroundRemovalService.ProcessSynthetic(colorFrame, depthFrame);
+            }
+            else if (ws == 5)
+            {
+                this.audioSpeechService.PollSyntheticTelemetry(0.033);
+            }
+            else if (ws == 6)
+            {
+                this.adaptiveInteractionService.PollSynthetic(0.033, washout);
+            }
+        }
+
+        private void OnTelemetryPollTick(object state)
+        {
+            if (this.disposed) return;
+
+            var sensor = this.liveSensor;
+            if (sensor != null && sensor.IsRunning)
+            {
+                try
+                {
+                    Vector4 acc = sensor.AccelerometerGetCurrentReading();
+                    lock (this.stateLock)
+                    {
+                        this.accelX = acc.X;
+                        this.accelY = acc.Y;
+                        this.accelZ = acc.Z;
+                        this.pitchDegrees = Math.Atan2(acc.Z, -acc.Y) * (180.0 / Math.PI);
+                        this.rollDegrees = Math.Atan2(acc.X, -acc.Y) * (180.0 / Math.PI);
+                    }
+                }
+                catch
+                {
+                    // Ignore transient accelerometer read errors.
+                }
+            }
+            else if (this.isDemoMode)
+            {
+                double radPitch = this.tiltController.CurrentAngle * Math.PI / 180.0;
+                double t = Environment.TickCount * 0.001;
+                double roll = Math.Sin(t * 0.6) * 2.5;
+                double radRoll = roll * Math.PI / 180.0;
+
+                lock (this.stateLock)
+                {
+                    this.accelX = (float)Math.Sin(radRoll);
+                    this.accelY = (float)(-Math.Cos(radPitch) * Math.Cos(radRoll));
+                    this.accelZ = (float)Math.Sin(radPitch);
+                    this.pitchDegrees = this.tiltController.CurrentAngle;
+                    this.rollDegrees = roll;
+                }
+            }
+
+            this.EmitTelemetry();
+        }
+
+        private void ApplyHardwareTiltAngle(int angle)
+        {
+            var sensor = this.liveSensor;
+            if (sensor != null && sensor.IsRunning)
+            {
+                sensor.ElevationAngle = angle;
+                this.Log(EngineLogLevel.Info, "TILT", string.Format("Motor tilted to {0}° (cooldown 1350ms active).", angle));
+            }
+            else if (this.isDemoMode)
+            {
+                lock (this.stateLock)
+                {
+                    this.demoElevationAngle = angle;
+                    this.syntheticSource.ElevationAngle = angle;
+                }
+                this.Log(EngineLogLevel.Info, "TILT", string.Format("[SIM] Motor tilted to {0}° (cooldown 1350ms active).", angle));
+            }
+        }
+
+        private bool CanMoveTiltMotor()
+        {
+            if (this.isDemoMode) return true;
+            var sensor = this.liveSensor;
+            return sensor != null && sensor.IsRunning;
+        }
+
+        private void SetConnectionState(SensorConnectionState state, string message)
+        {
+            lock (this.stateLock)
+            {
+                this.connectionState = state;
+                this.statusMessage = message;
+            }
+            this.EmitTelemetry();
+        }
+
+        private void EmitTelemetry()
+        {
+            this.TelemetryUpdated?.Invoke(this, this.BuildTelemetrySnapshot());
+        }
+
+        private void Log(EngineLogLevel level, string category, string message)
+        {
+            this.LogEmitted?.Invoke(this, new EngineLogEntry
+            {
+                Timestamp = DateTime.Now,
+                Level = level,
+                Category = category,
+                Message = message
+            });
+        }
+
+        private static VideoFrameBuffer CloneVideoFrame(VideoFrameBuffer src)
+        {
+            if (src == null || src.Bgra32Pixels == null) return null;
+            byte[] copy = new byte[src.Bgra32Pixels.Length];
+            Buffer.BlockCopy(src.Bgra32Pixels, 0, copy, 0, copy.Length);
+            return new VideoFrameBuffer
+            {
+                Width = src.Width,
+                Height = src.Height,
+                Bgra32Pixels = copy,
+                TimestampMs = src.TimestampMs,
+                IsInfrared = src.IsInfrared,
+                FrameNumber = src.FrameNumber
+            };
+        }
+
+        private static DepthFrameBuffer CloneDepthFrame(DepthFrameBuffer src)
+        {
+            if (src == null || src.Bgra32Pixels == null) return null;
+            byte[] bgraCopy = new byte[src.Bgra32Pixels.Length];
+            Buffer.BlockCopy(src.Bgra32Pixels, 0, bgraCopy, 0, bgraCopy.Length);
+            return new DepthFrameBuffer
+            {
+                Width = src.Width,
+                Height = src.Height,
+                Bgra32Pixels = bgraCopy,
+                MinDepthMm = src.MinDepthMm,
+                MaxDepthMm = src.MaxDepthMm,
+                TimestampMs = src.TimestampMs,
+                FrameNumber = src.FrameNumber,
+                TooNearRatio = src.TooNearRatio,
+                InvalidRatio = src.InvalidRatio,
+                ActivePlayerCount = src.ActivePlayerCount,
+                PrimaryUserDistanceMeters = src.PrimaryUserDistanceMeters
+            };
+        }
+
+        private static void SaveBgra32Png(byte[] bgra32, int width, int height, string filePath)
+        {
+            var bmp = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, bgra32, width * 4);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bmp));
+            using (var fs = File.Create(filePath))
+            {
+                encoder.Save(fs);
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (this.stateLock)
+            {
+                if (this.disposed) return;
+                this.disposed = true;
+            }
+
+            try
+            {
+                KinectSensor.KinectSensors.StatusChanged -= this.OnKinectStatusChanged;
+            }
+            catch { }
+
+            if (this.accelTimer != null)
+            {
+                this.accelTimer.Dispose();
+                this.accelTimer = null;
+            }
+
+            this.tiltController.Dispose();
+            this.syntheticSource.Dispose();
+            this.bodyKineticsService.Dispose();
+            this.backgroundRemovalService.Dispose();
+            this.audioSpeechService.Dispose();
+            this.adaptiveInteractionService.Dispose();
+            this.fusionService.Dispose();
+            this.DetachLiveSensor();
+        }
+
+        private sealed class FpsCounter
+        {
+            private readonly object lockObj = new object();
+            private long windowStartTicks;
+            private int frames;
+            private double currentFps;
+
+            public double CurrentFps
+            {
+                get { lock (this.lockObj) { return this.currentFps; } }
+            }
+
+            public void Tick()
+            {
+                long now = Stopwatch.GetTimestamp();
+                lock (this.lockObj)
+                {
+                    if (this.windowStartTicks == 0)
+                    {
+                        this.windowStartTicks = now;
+                        this.frames = 1;
+                        return;
+                    }
+
+                    this.frames++;
+                    double elapsed = (now - this.windowStartTicks) / (double)Stopwatch.Frequency;
+                    if (elapsed >= 0.5)
+                    {
+                        this.currentFps = this.frames / elapsed;
+                        this.windowStartTicks = now;
+                        this.frames = 0;
+                    }
+                }
+            }
+
+            public void Reset()
+            {
+                lock (this.lockObj)
+                {
+                    this.windowStartTicks = 0;
+                    this.frames = 0;
+                    this.currentFps = 0;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,39 @@
+<UserControl x:Class="KinectOmniSuite.Views.GreenScreenStudioView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Background="{StaticResource CanvasBaseBrush}" Margin="10,10,10,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="{StaticResource SurfacePanelBrush}" BorderBrush="{StaticResource BorderHairlineBrush}"
+                BorderThickness="1" CornerRadius="4" Padding="10,7" Margin="0,0,0,8">
+            <DockPanel LastChildFill="False">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <TextBlock Text="BACKDROP" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox Width="170" Style="{StaticResource CockpitComboBox}" ItemsSource="{Binding GreenScreenBackdrops}"
+                              SelectedItem="{Binding SelectedBackdrop, Mode=TwoWay}" Margin="0,0,16,0" />
+                    <TextBlock Text="EDGE FEATHER" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <Slider Width="120" Minimum="0" Maximum="1" Value="{Binding EdgeFeatherStrength, Mode=TwoWay}"
+                            Style="{StaticResource CockpitSlider}" VerticalAlignment="Center" Margin="0,0,16,0" />
+                    <TextBlock Text="{Binding MatteStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                               Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+                <Button DockPanel.Dock="Right" Content="SAVE CUTOUT PNG" Style="{StaticResource CyanActionButton}"
+                        Command="{Binding SaveCutoutCommand}" />
+            </DockPanel>
+        </Border>
+
+        <Border Grid.Row="1" Background="#07090C" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="4">
+            <Grid>
+                <Image Source="{Binding MatteBitmap}" Stretch="Uniform" />
+                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" Padding="8,4"
+                        Background="#CC0B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="3">
+                    <TextBlock Text="WORKSPACE 4 · DEPTH-KEYED GREEN-SCREEN STUDIO (1 TRACKED PLAYER)" FontSize="10"
+                               FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" />
+                </Border>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

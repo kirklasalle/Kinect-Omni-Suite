@@ -1,0 +1,326 @@
+<Window x:Class="KinectOmniSuite.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:KinectOmniSuite.ViewModels"
+        xmlns:views="clr-namespace:KinectOmniSuite.Views"
+        xmlns:ctrl="clr-namespace:KinectOmniSuite.Controls"
+        xmlns:models="clr-namespace:KinectCore.Models;assembly=KinectCore"
+        Title="Kinect Omni-Suite — Engineering Telemetry Cockpit (v0.8)"
+        Width="1440" Height="880"
+        MinWidth="1120" MinHeight="680"
+        Background="{StaticResource CanvasBaseBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}"
+        WindowStartupLocation="CenterScreen"
+        Closing="Window_Closing">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="46" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="30" />
+        </Grid.RowDefinitions>
+
+        <!-- TOP PROFILE & STATUS BAR -->
+        <Border Grid.Row="0" Background="{StaticResource SurfacePanelBrush}"
+                BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="0,0,0,1" Padding="12,0">
+            <DockPanel LastChildFill="False">
+                <!-- Branding with Live Connection Status LED -->
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,22,0">
+                    <Ellipse Width="10" Height="10" Margin="0,0,8,0">
+                        <Ellipse.Style>
+                            <Style TargetType="Ellipse">
+                                <Setter Property="Fill" Value="{StaticResource StatusFaultBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ConnectionBadgeText}" Value="CONNECTED">
+                                        <Setter Property="Fill" Value="{StaticResource StatusLockedBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ConnectionBadgeText}" Value="DEMOSYNTHETIC">
+                                        <Setter Property="Fill" Value="{StaticResource AccentAmberBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Ellipse.Style>
+                    </Ellipse>
+                    <TextBlock Text="KINECT OMNI-SUITE" FontSize="13.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+                    <TextBlock Text=" v0.8" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                               Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Bottom" Margin="4,0,0,1" />
+                </StackPanel>
+
+                <!-- 3 Physical Setup Profiles -->
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <TextBlock Text="PROFILES:" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}"
+                               VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <RadioButton Content="DESK" GroupName="Profiles" Style="{StaticResource ProfileRadioButton}"
+                                 IsChecked="{Binding IsDeskProfile, Mode=OneWay}"
+                                 Command="{Binding ApplyProfileCommand}" CommandParameter="{x:Static models:PhysicalSetupProfile.Desk}" />
+                    <RadioButton Content="FULL-ROOM" GroupName="Profiles" Style="{StaticResource ProfileRadioButton}"
+                                 IsChecked="{Binding IsFullRoomProfile, Mode=OneWay}"
+                                 Command="{Binding ApplyProfileCommand}" CommandParameter="{x:Static models:PhysicalSetupProfile.FullRoom}" />
+                    <RadioButton Content="3D SCAN" GroupName="Profiles" Style="{StaticResource ProfileRadioButton}"
+                                 IsChecked="{Binding IsScanProfile, Mode=OneWay}"
+                                 Command="{Binding ApplyProfileCommand}" CommandParameter="{x:Static models:PhysicalSetupProfile.Handheld3DScan}" />
+                </StackPanel>
+
+                <!-- Right Status Pills -->
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <CheckBox Content="{Binding SourceBadgeText}" Style="{StaticResource AmberSwitch}"
+                              IsChecked="{Binding IsDemoMode, Mode=TwoWay}" Margin="0,0,14,0"
+                              ToolTip="Toggle between Live USB Kinect and Synthetic 30 Hz Demo Sim" />
+
+                    <Border Background="#0B0E12" BorderThickness="1" CornerRadius="3" Padding="8,3" Margin="0,0,6,0">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="BorderBrush" Value="{StaticResource BorderHairlineBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsBridgeRunning}" Value="True">
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentCyanBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding BridgeTopPillText}" FontFamily="{StaticResource MonoFont}" FontSize="10.5">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsBridgeRunning}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentCyanBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+                    <Border Background="#0B0E12" BorderThickness="1" CornerRadius="3" Padding="8,3" Margin="0,0,8,0">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="BorderBrush" Value="{StaticResource BorderHairlineBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsAgentActive}" Value="True">
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}" />
+                                        <Setter Property="Background" Value="{StaticResource AccentAmberDimBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding AgentTopPillText}" FontFamily="{StaticResource MonoFont}" FontSize="10.5">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsAgentActive}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}" />
+                                            <Setter Property="FontWeight" Value="Bold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+                    <Button Content="DECK" Style="{StaticResource CockpitButton}" Padding="8,3"
+                            Command="{Binding ToggleDeckCommand}" ToolTip="Show/Hide Hardware Control Deck" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- MAIN 3-COLUMN WORKSPACE -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="108" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- LEFT VERTICAL WORKSPACE RAIL -->
+            <Border Grid.Column="0" Background="{StaticResource SurfacePanelBrush}"
+                    BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="0,0,1,0">
+                <StackPanel Margin="0,8,0,0">
+                    <RadioButton Content="1. Lab" GroupName="Nav" Style="{StaticResource RailNavButton}" IsChecked="True"
+                                 Command="{Binding SelectWorkspaceCommand}" CommandParameter="1" />
+                    <RadioButton Content="2. Body" GroupName="Nav" Style="{StaticResource RailNavButton}"
+                                 Command="{Binding SelectWorkspaceCommand}" CommandParameter="2" />
+                    <RadioButton Content="3. Scan" GroupName="Nav" Style="{StaticResource RailNavButton}"
+                                 Command="{Binding SelectWorkspaceCommand}" CommandParameter="3" />
+                    <RadioButton Content="4. Matte" GroupName="Nav" Style="{StaticResource RailNavButton}"
+                                 Command="{Binding SelectWorkspaceCommand}" CommandParameter="4" />
+                    <RadioButton Content="5. Audio" GroupName="Nav" Style="{StaticResource RailNavButton}"
+                                 Command="{Binding SelectWorkspaceCommand}" CommandParameter="5" />
+                    <RadioButton Content="6. Touch" GroupName="Nav" Style="{StaticResource RailNavButton}"
+                                 Command="{Binding SelectWorkspaceCommand}" CommandParameter="6" />
+                    <RadioButton Content="7. Apps" GroupName="Nav" Style="{StaticResource RailNavButton}"
+                                 Command="{Binding SelectWorkspaceCommand}" CommandParameter="7" />
+                    <Separator Background="{StaticResource BorderHairlineBrush}" Margin="10,8" />
+                    <RadioButton Content="8. Bridge" GroupName="Nav" Style="{StaticResource RailNavButton}"
+                                 Command="{Binding SelectWorkspaceCommand}" CommandParameter="8" />
+                </StackPanel>
+            </Border>
+
+            <!-- CENTER VIEWPORT -->
+            <Grid Grid.Column="1">
+                <views:StreamsDiagnosticsView x:Name="StreamsView" />
+                <views:BodyFaceKineticsView x:Name="BodyView" Visibility="Collapsed" />
+                <views:FusionScannerView x:Name="FusionView" Visibility="Collapsed" />
+                <views:GreenScreenStudioView x:Name="MatteView" Visibility="Collapsed" />
+                <views:AudioVoiceConsoleView x:Name="AudioView" Visibility="Collapsed" />
+                <views:TouchlessAdaptiveView x:Name="TouchView" Visibility="Collapsed" />
+                <views:BridgeAgentHubView x:Name="BridgeView" Visibility="Collapsed" />
+                <views:WorkspacePlaceholderView x:Name="PlaceholderView"
+                                                DataContext="{Binding SelectedWorkspace}"
+                                                Visibility="Collapsed" />
+            </Grid>
+
+            <!-- RIGHT COLLAPSIBLE HARDWARE CONTROL DECK -->
+            <Border Grid.Column="2" Width="264" Background="{StaticResource SurfacePanelBrush}"
+                    BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1,0,0,0"
+                    Visibility="{Binding IsDeckExpanded, Converter={StaticResource BoolToVis}}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
+                    <StackPanel>
+                        <TextBlock Text="HARDWARE DECK" Style="{StaticResource SectionHeaderText}"
+                                   Foreground="{StaticResource AccentCyanBrush}" FontSize="10.5" Margin="0,0,0,8" />
+
+                        <!-- Tilt Motor Card -->
+                        <Border Style="{StaticResource DeckCard}">
+                            <StackPanel>
+                                <DockPanel>
+                                    <TextBlock Text="TILT MOTOR" Style="{StaticResource SectionHeaderText}" DockPanel.Dock="Left" Margin="0" />
+                                    <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="11"
+                                               Foreground="{StaticResource AccentCyanBrush}" DockPanel.Dock="Right"
+                                               Text="{Binding CurrentTiltAngle, StringFormat={}{0:+0;-0;0}°}" />
+                                </DockPanel>
+
+                                <Slider Minimum="-27" Maximum="27" TickFrequency="1" IsSnapToTickEnabled="True"
+                                        Style="{StaticResource CockpitSlider}"
+                                        Value="{Binding TiltSliderValue, Mode=TwoWay}" />
+
+                                <Grid Margin="0,4,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="4" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="4" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Content="Desk" Padding="4,3" Style="{StaticResource CockpitButton}"
+                                            Command="{Binding SetTiltPresetCommand}" CommandParameter="-10" />
+                                    <Button Grid.Column="2" Content="0°" Padding="4,3" Style="{StaticResource CockpitButton}"
+                                            Command="{Binding SetTiltPresetCommand}" CommandParameter="0" />
+                                    <Button Grid.Column="4" Content="Room" Padding="4,3" Style="{StaticResource CockpitButton}"
+                                            Command="{Binding SetTiltPresetCommand}" CommandParameter="8" />
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Margin="0,0,6,0">
+                                        <Ellipse.Style>
+                                            <Style TargetType="Ellipse">
+                                                <Setter Property="Fill" Value="{StaticResource StatusLockedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsTiltCoolingDown}" Value="True">
+                                                        <Setter Property="Fill" Value="{StaticResource AccentAmberBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Ellipse.Style>
+                                    </Ellipse>
+                                    <TextBlock Text="{Binding TiltCooldownLabel}" FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                               Foreground="{StaticResource TextMutedBrush}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 3-Axis Accelerometer Bubble Level -->
+                        <Border Style="{StaticResource DeckCard}">
+                            <StackPanel>
+                                <TextBlock Text="3-AXIS ACCELEROMETER LEVEL" Style="{StaticResource SectionHeaderText}" />
+                                <ctrl:BubbleLevelControl PitchDegrees="{Binding PitchDegrees}" RollDegrees="{Binding RollDegrees}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Sensor Pipeline Toggles -->
+                        <Border Style="{StaticResource DeckCard}">
+                            <StackPanel>
+                                <TextBlock Text="SENSOR CONTROLS" Style="{StaticResource SectionHeaderText}" />
+                                <CheckBox Content="Near Mode (~0.4–3.0 m)" Style="{StaticResource CockpitSwitch}"
+                                          IsChecked="{Binding NearModeEnabled, Mode=TwoWay}"
+                                          IsEnabled="{Binding SupportsNearMode}" />
+                                <CheckBox Content="Force IR Emitter OFF" Style="{StaticResource AmberSwitch}"
+                                          IsChecked="{Binding IrEmitterOff, Mode=TwoWay}"
+                                          IsEnabled="{Binding SupportsIrToggle}" />
+                                <CheckBox Content="Seated Mode (10-Joint)" Style="{StaticResource CockpitSwitch}"
+                                          IsChecked="{Binding SeatedModeEnabled, Mode=TwoWay}" />
+                                <CheckBox Content="Skeleton Stream" Style="{StaticResource CockpitSwitch}"
+                                          IsChecked="{Binding SkeletonEnabled, Mode=TwoWay}" />
+
+                                <TextBlock Text="SKELETON SMOOTHING" Style="{StaticResource SectionHeaderText}" Margin="0,10,0,4" />
+                                <ComboBox Style="{StaticResource CockpitComboBox}"
+                                          ItemsSource="{Binding SmoothingPresets}"
+                                          SelectedItem="{Binding SmoothingPreset, Mode=TwoWay}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Expandable Pro Camera Settings (Commercial K4W v1) -->
+                        <Border Style="{StaticResource DeckCard}">
+                            <Expander IsExpanded="False" Foreground="{StaticResource TextPrimaryBrush}"
+                                      IsEnabled="{Binding SupportsCameraSettings}">
+                                <Expander.Header>
+                                    <TextBlock Text="CAMERA PRO SETTINGS" FontSize="10" FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextMutedBrush}" />
+                                </Expander.Header>
+                                <StackPanel Margin="0,8,0,0">
+                                    <CheckBox Content="Auto Exposure" Style="{StaticResource CockpitSwitch}"
+                                              IsChecked="{Binding CamAutoExposure, Mode=TwoWay}" />
+                                    <TextBlock Text="Brightness" FontSize="10" Foreground="{StaticResource TextMutedBrush}" Margin="0,6,0,0" />
+                                    <Slider Minimum="0" Maximum="1" Value="{Binding CamBrightness, Mode=TwoWay}" Style="{StaticResource CockpitSlider}" />
+                                    <TextBlock Text="Contrast" FontSize="10" Foreground="{StaticResource TextMutedBrush}" />
+                                    <Slider Minimum="0.5" Maximum="2.0" Value="{Binding CamContrast, Mode=TwoWay}" Style="{StaticResource CockpitSlider}" />
+                                    <TextBlock Text="Saturation" FontSize="10" Foreground="{StaticResource TextMutedBrush}" />
+                                    <Slider Minimum="0" Maximum="2.0" Value="{Binding CamSaturation, Mode=TwoWay}" Style="{StaticResource CockpitSlider}" />
+                                    <TextBlock Text="Sharpness" FontSize="10" Foreground="{StaticResource TextMutedBrush}" />
+                                    <Slider Minimum="0" Maximum="1.0" Value="{Binding CamSharpness, Mode=TwoWay}" Style="{StaticResource CockpitSlider}" />
+                                    <CheckBox Content="Auto White Balance" Style="{StaticResource CockpitSwitch}"
+                                              IsChecked="{Binding CamAutoWhiteBalance, Mode=TwoWay}" Margin="0,4,0,0" />
+                                    <Button Content="APPLY CAMERA SETTINGS" Style="{StaticResource CockpitButton}" Margin="0,8,0,0"
+                                            Command="{Binding ApplyCameraSettingsCommand}" />
+                                </StackPanel>
+                            </Expander>
+                        </Border>
+
+                        <!-- Recent Engine Log -->
+                        <Border Style="{StaticResource DeckCard}" Margin="0">
+                            <StackPanel>
+                                <TextBlock Text="EVENT LOG" Style="{StaticResource SectionHeaderText}" />
+                                <ListBox ItemsSource="{Binding EventLogs}" Height="110"
+                                         Background="#0B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1"
+                                         Foreground="{StaticResource TextMutedBrush}"
+                                         FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- BOTTOM TELEMETRY & LOG TICKER -->
+        <Border Grid.Row="2" Background="{StaticResource SurfacePanelBrush}"
+                BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="0,1,0,0" Padding="12,0">
+            <DockPanel LastChildFill="True">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding ConnectionBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                               FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Margin="0,0,14,0" />
+                    <TextBlock Text="{Binding ColorFps, StringFormat=RGB:{0:0}FPS}" Style="{StaticResource MonoTelemetryText}" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,12,0" />
+                    <TextBlock Text="{Binding DepthFps, StringFormat=DEPTH:{0:0}FPS}" Style="{StaticResource MonoTelemetryText}" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,12,0" />
+                    <TextBlock Text="{Binding ActiveUsers, StringFormat=USERS:{0}}" Style="{StaticResource MonoTelemetryText}" Margin="0,0,12,0" />
+                    <TextBlock Text="{Binding PrimaryUserDistanceMeters, StringFormat=DIST:{0:0.00}m}" Style="{StaticResource MonoTelemetryText}" Margin="0,0,12,0" />
+                    <TextBlock Text="{Binding CurrentTiltAngle, StringFormat=TILT:{0:+0;-0;0}°}" Style="{StaticResource MonoTelemetryText}" Margin="0,0,12,0" />
+                    <TextBlock Text="{Binding MemoryMb, StringFormat=RAM:{0:0}MB}" Style="{StaticResource MonoTelemetryText}" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,16,0" />
+                </StackPanel>
+                <TextBlock Text="{Binding LatestLogText}" FontFamily="{StaticResource MonoFont}" FontSize="10"
+                           Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" />
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

@@ -1,0 +1,1067 @@
+using System;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using KinectBridge.Models;
+using KinectBridge.Services;
+using KinectCore.Models;
+using KinectCore.Services;
+
+namespace KinectOmniSuite.ViewModels
+{
+    public enum ViewportLayoutMode
+    {
+        SplitCompare,
+        SingleColor,
+        SingleDepth,
+        PipOverlay
+    }
+
+    public sealed class WorkspaceDescriptor
+    {
+        public int Index { get; set; }
+        public string ShortTitle { get; set; }
+        public string FullTitle { get; set; }
+        public string PhaseBadge { get; set; }
+        public string Description { get; set; }
+        public string PlannedCapabilities { get; set; }
+    }
+
+    public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
+    {
+        private readonly KinectEngine engine;
+        private readonly KinectBridgeServer bridgeServer;
+        private readonly Dispatcher uiDispatcher;
+        private readonly string snapshotDirectory;
+        private readonly BridgeConfig bridgeConfig = new BridgeConfig();
+
+        private bool isBridgeRunning;
+        private bool isAgentActive;
+        private string bridgeEndpointsText = "Start Bridge to expose Web / OBS / REST / MCP / WebSocket / PCM endpoints.";
+        private string bridgeMetricsText = "WS Clients: 0  |  Requests: 0  |  Denied: 0";
+        private long bridgeOscPackets;
+
+        private int colorRenderPending;
+        private int depthRenderPending;
+        private int telemetryPending;
+
+        private WriteableBitmap colorBitmap;
+        private WriteableBitmap depthBitmap;
+        private WriteableBitmap matteBitmap;
+        private WriteableBitmap fusionBitmap;
+
+        private string matteStatusText = "Standby — Open Workspace 4 to start matting";
+        private GreenScreenBackdrop selectedBackdrop = GreenScreenBackdrop.ChromaGreen;
+        private double edgeFeatherStrength = 0.35;
+
+        private SpeechRuntimeOption selectedSpeechRuntime = SpeechRuntimeOption.LocalAiWhisperPcm;
+        private string audioRuntimeStatus = "Option 3 DEFAULT · 16 kHz PCM Ring-Buffer Ready";
+        private int pcmBufferedMs;
+        private int audioReArmCount;
+        private bool echoCancellationEnabled = true;
+        private bool noiseSuppressionEnabled = true;
+
+        private double calibrationOffsetX;
+        private double calibrationOffsetY;
+
+        private FusionRenderMode selectedFusionRenderMode = FusionRenderMode.ShadedSurface;
+        private bool fusionPoseFinderEnabled = true;
+        private float fusionAlignmentEnergy;
+        private int fusionFramesIntegrated;
+        private float fusionMinClip = 0.4f;
+        private float fusionMaxClip = 1.8f;
+        private string fusionStatusText = "Ready — GTX 1050 Ti AMP Volume";
+        private readonly string recordingsDirectory;
+        private readonly string exportsDirectory;
+
+        public event EventHandler<BodyFrameData> BodyFrameUpdated;
+        public event EventHandler<AudioTelemetryData> AudioTelemetryUpdated;
+        public event EventHandler<InteractionTelemetryData> InteractionTelemetryUpdated;
+
+        private int selectedWorkspaceIndex = 1;
+        private ViewportLayoutMode viewportLayout = ViewportLayoutMode.SplitCompare;
+        private PhysicalSetupProfile activeProfile = PhysicalSetupProfile.Desk;
+        private ColorVisualMode colorMode = ColorVisualMode.Rgb640x480Fps30;
+        private DepthResolutionMode depthResolution = DepthResolutionMode.Res640x480Fps30;
+        private DepthRenderMode depthRenderMode = DepthRenderMode.Colorized;
+        private SkeletonSmoothingPreset smoothingPreset = SkeletonSmoothingPreset.Balanced;
+
+        private bool isDemoMode;
+        private bool nearModeEnabled = true;
+        private bool seatedModeEnabled = true;
+        private bool skeletonEnabled = true;
+        private bool irEmitterOff;
+        private bool tacticalCyanIrTint = true;
+        private bool isDeckExpanded = true;
+
+        private int tiltSliderValue = -10;
+        private int currentTiltAngle = -10;
+        private bool isTiltCoolingDown;
+        private int tiltCooldownRemainingMs;
+        private double pitchDegrees;
+        private double rollDegrees;
+
+        private double colorFps;
+        private double depthFps;
+        private double skeletonFps;
+        private int activeUsers;
+        private double primaryUserDistanceMeters;
+        private double memoryMb;
+        private bool irWashoutWarning;
+        private bool tooNearWarning;
+
+        private SensorConnectionState connectionState = SensorConnectionState.Initializing;
+        private string statusMessage = "Initializing...";
+        private string sensorModelName = "Probing...";
+        private string speechSummary = "Probing...";
+        private string usbHealthMessage = "USB check pending";
+        private UsbHealthLevel usbHealthLevel = UsbHealthLevel.Healthy;
+        private bool supportsNearMode = true;
+        private bool supportsIrToggle = true;
+        private bool supportsCameraSettings = true;
+
+        private string rulerPixelText = "-- , --";
+        private string rulerDepthText = "--- mm";
+        private string rulerCoordText = "X: --  Y: --  Z: -- m";
+        private string rulerPlayerText = "NONE";
+        private string rulerStatusText = "HOVER DEPTH VIEW";
+        private string latestLogText = "[READY] Kinect Omni-Suite v0.1 initialized.";
+        private bool audioResetFlash;
+
+        // Pro camera settings
+        private bool camAutoExposure = true;
+        private double camExposureTime = 33.3;
+        private double camGain = 1.0;
+        private bool camAutoWhiteBalance = true;
+        private int camWhiteBalance = 5000;
+        private double camBrightness = 0.215;
+        private double camContrast = 1.0;
+        private double camSaturation = 1.0;
+        private double camSharpness = 0.5;
+        private double camGamma = 2.2;
+        private int camPowerLineFreq = 2;
+
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        public MainViewModel()
+        {
+            this.uiDispatcher = Application.Current.Dispatcher;
+            this.snapshotDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Snapshots");
+            this.recordingsDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Recordings");
+            this.exportsDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Exports");
+            this.EventLogs = new ObservableCollection<string>();
+            this.SpeechTranscripts = new ObservableCollection<string>();
+            this.BridgeAuditLogs = new ObservableCollection<string>();
+            this.Workspaces = BuildWorkspaceCatalog();
+
+            this.engine = new KinectEngine();
+            this.bridgeServer = new KinectBridgeServer(this.engine);
+            this.bridgeServer.AuditEntryAdded += this.OnBridgeAuditAdded;
+            this.bridgeServer.StatusChanged += this.OnBridgeStatusChanged;
+            this.engine.ColorFrameReady += this.OnEngineColorFrameReady;
+            this.engine.DepthFrameReady += this.OnEngineDepthFrameReady;
+            this.engine.TelemetryUpdated += this.OnEngineTelemetryUpdated;
+            this.engine.CapabilitiesChanged += this.OnEngineCapabilitiesChanged;
+            this.engine.LogEmitted += this.OnEngineLogEmitted;
+            this.engine.BodyKinetics.BodyFrameReady += this.OnBodyFrameReady;
+            this.engine.BackgroundRemoval.MatteFrameReady += this.OnMatteFrameReady;
+            this.engine.AudioSpeech.TelemetryUpdated += this.OnAudioTelemetryUpdated;
+            this.engine.AudioSpeech.SpeechRecognized += this.OnSpeechRecognized;
+            this.engine.AdaptiveInteraction.TelemetryUpdated += this.OnInteractionTelemetryUpdated;
+            this.engine.Fusion.PreviewFrameReady += this.OnFusionPreviewReady;
+            this.engine.Fusion.TelemetryUpdated += this.OnFusionTelemetryUpdated;
+            this.engine.AudioResetRequired += (s, e) =>
+            {
+                this.uiDispatcher.BeginInvoke((Action)(() =>
+                {
+                    this.AudioResetFlash = true;
+                    this.OnPropertyChanged(nameof(this.AudioResetFlash));
+                }));
+            };
+
+            // Initialize pre-allocated default bitmaps so WPF binds cleanly before frame 1.
+            this.colorBitmap = new WriteableBitmap(640, 480, 96, 96, PixelFormats.Bgra32, null);
+            this.depthBitmap = new WriteableBitmap(640, 480, 96, 96, PixelFormats.Bgra32, null);
+            this.matteBitmap = new WriteableBitmap(640, 480, 96, 96, PixelFormats.Bgra32, null);
+            this.fusionBitmap = new WriteableBitmap(640, 480, 96, 96, PixelFormats.Bgra32, null);
+
+            this.ApplyProfileCommand = new RelayCommand(p => this.SetProfile((PhysicalSetupProfile)p));
+            this.SelectWorkspaceCommand = new RelayCommand(p => this.SelectedWorkspaceIndex = Convert.ToInt32(p));
+            this.SetLayoutCommand = new RelayCommand(p => this.ViewportLayout = (ViewportLayoutMode)p);
+            this.SetTiltPresetCommand = new RelayCommand(p => this.TiltSliderValue = Convert.ToInt32(p));
+            this.CaptureSnapshotCommand = new RelayCommand(this.CaptureSnapshot);
+            this.ToggleDeckCommand = new RelayCommand(() => this.IsDeckExpanded = !this.IsDeckExpanded);
+            this.ApplyCameraSettingsCommand = new RelayCommand(this.PushCameraSettings);
+
+            this.ToggleBodyRecordingCommand = new RelayCommand(() =>
+            {
+                if (this.engine.BodyKinetics.IsRecording) this.engine.BodyKinetics.StopRecording();
+                else this.engine.BodyKinetics.StartRecording(this.recordingsDirectory);
+            });
+            this.SaveCutoutCommand = new RelayCommand(() => this.engine.BackgroundRemoval.SaveCutoutPng(this.snapshotDirectory));
+            this.SelectSpeechRuntimeCommand = new RelayCommand(p =>
+            {
+                var opt = (SpeechRuntimeOption)p;
+                this.selectedSpeechRuntime = opt;
+                this.engine.AudioSpeech.SelectSpeechRuntime(opt);
+                this.OnPropertyChanged(nameof(this.IsSpeechOption1));
+                this.OnPropertyChanged(nameof(this.IsSpeechOption2));
+                this.OnPropertyChanged(nameof(this.IsSpeechOption3));
+            });
+            this.SelectFusionPresetCommand = new RelayCommand(p => this.engine.Fusion.SelectPreset((FusionPreset)p));
+            this.StartFusionCommand = new RelayCommand(() =>
+            {
+                this.SetProfile(PhysicalSetupProfile.Handheld3DScan);
+                this.engine.Fusion.StartScan(this.engine.IsDemoMode);
+            });
+            this.PauseFusionCommand = new RelayCommand(() => this.engine.Fusion.TogglePause());
+            this.ResetFusionCommand = new RelayCommand(() => this.engine.Fusion.ResetVolume());
+            this.ExportFusionCommand = new RelayCommand(p => this.engine.Fusion.ExportMesh(this.exportsDirectory, (FusionExportFormat)p));
+            this.ToggleBridgeCommand = new RelayCommand(this.ToggleBridge);
+            this.OpenDashboardCommand = new RelayCommand(() =>
+            {
+                if (!this.isBridgeRunning) this.ToggleBridge();
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("http://127.0.0.1:" + this.bridgeConfig.Port + "/") { UseShellExecute = true }); } catch { }
+            });
+
+            this.ApplyCapabilities(this.engine.Capabilities);
+            this.engine.Start(autoFallbackToDemo: true);
+            this.isDemoMode = this.engine.IsDemoMode;
+            this.OnPropertyChanged(nameof(this.IsDemoMode));
+            this.OnPropertyChanged(nameof(this.SourceBadgeText));
+        }
+
+        public ObservableCollection<string> EventLogs { get; }
+        public ObservableCollection<string> SpeechTranscripts { get; }
+        public ObservableCollection<string> BridgeAuditLogs { get; }
+        public ObservableCollection<WorkspaceDescriptor> Workspaces { get; }
+
+        public Array ColorModes { get; } = Enum.GetValues(typeof(ColorVisualMode));
+        public Array DepthResolutions { get; } = Enum.GetValues(typeof(DepthResolutionMode));
+        public Array DepthRenderModes { get; } = Enum.GetValues(typeof(DepthRenderMode));
+        public Array SmoothingPresets { get; } = Enum.GetValues(typeof(SkeletonSmoothingPreset));
+        public Array GreenScreenBackdrops { get; } = Enum.GetValues(typeof(GreenScreenBackdrop));
+        public Array FusionRenderModes { get; } = Enum.GetValues(typeof(FusionRenderMode));
+
+        public ICommand ApplyProfileCommand { get; }
+        public ICommand SelectWorkspaceCommand { get; }
+        public ICommand SetLayoutCommand { get; }
+        public ICommand SetTiltPresetCommand { get; }
+        public ICommand CaptureSnapshotCommand { get; }
+        public ICommand ToggleDeckCommand { get; }
+        public ICommand ApplyCameraSettingsCommand { get; }
+        public ICommand ToggleBodyRecordingCommand { get; }
+        public ICommand SaveCutoutCommand { get; }
+        public ICommand SelectSpeechRuntimeCommand { get; }
+        public ICommand SelectFusionPresetCommand { get; }
+        public ICommand StartFusionCommand { get; }
+        public ICommand PauseFusionCommand { get; }
+        public ICommand ResetFusionCommand { get; }
+        public ICommand ExportFusionCommand { get; }
+        public ICommand ToggleBridgeCommand { get; }
+        public ICommand OpenDashboardCommand { get; }
+
+        public bool IsBridgeRunning { get { return this.isBridgeRunning; } private set { this.isBridgeRunning = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.BridgeStatusBadge)); this.OnPropertyChanged(nameof(this.BridgeTopPillText)); this.OnPropertyChanged(nameof(this.BridgeToggleButtonText)); } }
+        public bool IsAgentActive { get { return this.isAgentActive; } private set { this.isAgentActive = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.AgentTopPillText)); } }
+        public string BridgeStatusBadge => this.isBridgeRunning ? "ONLINE" : "OFFLINE";
+        public string BridgeTopPillText => this.isBridgeRunning ? "Bridge: ON" : "Bridge: OFF";
+        public string BridgeToggleButtonText => this.isBridgeRunning ? "STOP BRIDGE" : "START BRIDGE";
+        public string AgentTopPillText => this.isAgentActive ? "Agent: ACTIVE" : "Agent: IDLE";
+        public string BridgeEndpointsText { get { return this.bridgeEndpointsText; } private set { this.bridgeEndpointsText = value; this.OnPropertyChanged(); } }
+        public string BridgeMetricsText { get { return this.bridgeMetricsText; } private set { this.bridgeMetricsText = value; this.OnPropertyChanged(); } }
+        public string BridgeOscPacketsLabel => string.Format("OSC Packets Sent: {0:N0}", this.bridgeOscPackets);
+
+        public int BridgePort { get { return this.bridgeConfig.Port; } set { this.bridgeConfig.Port = Math.Max(1024, Math.Min(65535, value)); this.bridgeServer.UpdateConfig(this.bridgeConfig); this.OnPropertyChanged(); } }
+        public bool BridgeAllowLan { get { return this.bridgeConfig.AllowLanAccess; } set { this.bridgeConfig.AllowLanAccess = value; this.bridgeServer.UpdateConfig(this.bridgeConfig); this.OnPropertyChanged(); } }
+        public string BridgeBearerToken { get { return this.bridgeConfig.BearerToken; } set { this.bridgeConfig.BearerToken = value ?? string.Empty; this.bridgeServer.UpdateConfig(this.bridgeConfig); this.OnPropertyChanged(); } }
+        public bool BridgeAllowTelemetry { get { return this.bridgeConfig.AllowTelemetryRead; } set { this.bridgeConfig.AllowTelemetryRead = value; this.bridgeServer.UpdateConfig(this.bridgeConfig); this.OnPropertyChanged(); } }
+        public bool BridgeAllowCamera { get { return this.bridgeConfig.AllowCameraCaptures; } set { this.bridgeConfig.AllowCameraCaptures = value; this.bridgeServer.UpdateConfig(this.bridgeConfig); this.OnPropertyChanged(); } }
+        public bool BridgeAllowAudio { get { return this.bridgeConfig.AllowAudioTranscripts; } set { this.bridgeConfig.AllowAudioTranscripts = value; this.bridgeServer.UpdateConfig(this.bridgeConfig); this.OnPropertyChanged(); } }
+        public bool BridgeAllowHardware { get { return this.bridgeConfig.AllowHardwareControl; } set { this.bridgeConfig.AllowHardwareControl = value; this.bridgeServer.UpdateConfig(this.bridgeConfig); this.OnPropertyChanged(); } }
+        public bool BridgeOscEnabled { get { return this.bridgeConfig.OscEnabled; } set { this.bridgeConfig.OscEnabled = value; this.bridgeServer.UpdateConfig(this.bridgeConfig); this.OnPropertyChanged(); } }
+        public string BridgeOscHost { get { return this.bridgeConfig.OscTargetHost; } set { this.bridgeConfig.OscTargetHost = value; this.bridgeServer.UpdateConfig(this.bridgeConfig); this.OnPropertyChanged(); } }
+        public int BridgeOscPort { get { return this.bridgeConfig.OscTargetPort; } set { this.bridgeConfig.OscTargetPort = Math.Max(1, Math.Min(65535, value)); this.bridgeServer.UpdateConfig(this.bridgeConfig); this.OnPropertyChanged(); } }
+
+        public void ToggleBridge()
+        {
+            if (this.bridgeServer.IsRunning)
+            {
+                this.bridgeServer.Stop();
+            }
+            else
+            {
+                this.bridgeServer.Start(this.bridgeConfig);
+            }
+        }
+
+        public WriteableBitmap ColorBitmap
+        {
+            get { return this.colorBitmap; }
+            private set { this.colorBitmap = value; this.OnPropertyChanged(); }
+        }
+
+        public WriteableBitmap DepthBitmap
+        {
+            get { return this.depthBitmap; }
+            private set { this.depthBitmap = value; this.OnPropertyChanged(); }
+        }
+
+        public WriteableBitmap MatteBitmap
+        {
+            get { return this.matteBitmap; }
+            private set { this.matteBitmap = value; this.OnPropertyChanged(); }
+        }
+
+        public WriteableBitmap FusionBitmap
+        {
+            get { return this.fusionBitmap; }
+            private set { this.fusionBitmap = value; this.OnPropertyChanged(); }
+        }
+
+        public string MatteStatusText { get { return this.matteStatusText; } private set { this.matteStatusText = value; this.OnPropertyChanged(); } }
+        public GreenScreenBackdrop SelectedBackdrop
+        {
+            get { return this.selectedBackdrop; }
+            set { this.selectedBackdrop = value; this.engine.BackgroundRemoval.Backdrop = value; this.OnPropertyChanged(); }
+        }
+        public double EdgeFeatherStrength
+        {
+            get { return this.edgeFeatherStrength; }
+            set { this.edgeFeatherStrength = value; this.engine.BackgroundRemoval.EdgeFeatherStrength = value; this.OnPropertyChanged(); }
+        }
+
+        public bool IsSpeechOption1 => this.selectedSpeechRuntime == SpeechRuntimeOption.WindowsSystemSpeech;
+        public bool IsSpeechOption2 => this.selectedSpeechRuntime == SpeechRuntimeOption.KinectSpeechV11;
+        public bool IsSpeechOption3 => this.selectedSpeechRuntime == SpeechRuntimeOption.LocalAiWhisperPcm;
+        public string AudioRuntimeStatus { get { return this.audioRuntimeStatus; } private set { this.audioRuntimeStatus = value; this.OnPropertyChanged(); } }
+        public int PcmBufferedMs { get { return this.pcmBufferedMs; } private set { this.pcmBufferedMs = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.PcmBufferLabel)); } }
+        public string PcmBufferLabel => string.Format("16 kHz PCM Ring Buffer: {0:0.0} / 10.0 s", this.pcmBufferedMs / 1000.0);
+        public string AudioReArmLabel => string.Format("Audio Auto-ReArm Recovery Count: {0}", this.audioReArmCount);
+        public bool EchoCancellationEnabled
+        {
+            get { return this.echoCancellationEnabled; }
+            set { this.echoCancellationEnabled = value; this.engine.AudioSpeech.EchoCancellationEnabled = value; this.OnPropertyChanged(); }
+        }
+        public bool NoiseSuppressionEnabled
+        {
+            get { return this.noiseSuppressionEnabled; }
+            set { this.noiseSuppressionEnabled = value; this.engine.AudioSpeech.NoiseSuppressionEnabled = value; this.OnPropertyChanged(); }
+        }
+
+        public double CalibrationOffsetX
+        {
+            get { return this.calibrationOffsetX; }
+            set { this.calibrationOffsetX = value; this.engine.AdaptiveInteraction.CalibrationOffsetX = value; this.OnPropertyChanged(); }
+        }
+        public double CalibrationOffsetY
+        {
+            get { return this.calibrationOffsetY; }
+            set { this.calibrationOffsetY = value; this.engine.AdaptiveInteraction.CalibrationOffsetY = value; this.OnPropertyChanged(); }
+        }
+
+        public FusionRenderMode SelectedFusionRenderMode
+        {
+            get { return this.selectedFusionRenderMode; }
+            set { this.selectedFusionRenderMode = value; this.engine.Fusion.SetRenderMode(value); this.OnPropertyChanged(); }
+        }
+        public bool FusionPoseFinderEnabled
+        {
+            get { return this.fusionPoseFinderEnabled; }
+            set { this.fusionPoseFinderEnabled = value; this.engine.Fusion.SetPoseFinderEnabled(value); this.OnPropertyChanged(); }
+        }
+        public float FusionAlignmentEnergy { get { return this.fusionAlignmentEnergy; } private set { this.fusionAlignmentEnergy = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.FusionEnergyText)); } }
+        public string FusionEnergyText => string.Format("ICP ENERGY: {0:0.000}", this.fusionAlignmentEnergy);
+        public int FusionFramesIntegrated { get { return this.fusionFramesIntegrated; } private set { this.fusionFramesIntegrated = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.FusionFramesLabel)); } }
+        public string FusionFramesLabel => string.Format("INTEGRATED: {0} FRAMES", this.fusionFramesIntegrated);
+        public float FusionMinClip
+        {
+            get { return this.fusionMinClip; }
+            set { this.fusionMinClip = value; this.engine.Fusion.SetDepthClips(this.fusionMinClip, this.fusionMaxClip); this.OnPropertyChanged(); }
+        }
+        public float FusionMaxClip
+        {
+            get { return this.fusionMaxClip; }
+            set { this.fusionMaxClip = value; this.engine.Fusion.SetDepthClips(this.fusionMinClip, this.fusionMaxClip); this.OnPropertyChanged(); }
+        }
+        public string FusionStatusText { get { return this.fusionStatusText; } private set { this.fusionStatusText = value; this.OnPropertyChanged(); } }
+
+        public int SelectedWorkspaceIndex
+        {
+            get { return this.selectedWorkspaceIndex; }
+            set
+            {
+                if (this.selectedWorkspaceIndex != value)
+                {
+                    this.selectedWorkspaceIndex = value;
+                    this.engine.SetActiveWorkspace(value);
+                    this.OnPropertyChanged();
+                    this.OnPropertyChanged(nameof(this.IsStreamsWorkspace));
+                    this.OnPropertyChanged(nameof(this.SelectedWorkspace));
+                }
+            }
+        }
+
+        public bool IsStreamsWorkspace => this.selectedWorkspaceIndex == 1;
+
+        public WorkspaceDescriptor SelectedWorkspace
+        {
+            get
+            {
+                foreach (var ws in this.Workspaces)
+                {
+                    if (ws.Index == this.selectedWorkspaceIndex) return ws;
+                }
+                return this.Workspaces[0];
+            }
+        }
+
+        public ViewportLayoutMode ViewportLayout
+        {
+            get { return this.viewportLayout; }
+            set
+            {
+                if (this.viewportLayout != value)
+                {
+                    this.viewportLayout = value;
+                    this.OnPropertyChanged();
+                    this.OnPropertyChanged(nameof(this.IsSplitLayout));
+                    this.OnPropertyChanged(nameof(this.IsSingleColorLayout));
+                    this.OnPropertyChanged(nameof(this.IsSingleDepthLayout));
+                    this.OnPropertyChanged(nameof(this.IsPipLayout));
+                }
+            }
+        }
+
+        public bool IsSplitLayout => this.viewportLayout == ViewportLayoutMode.SplitCompare;
+        public bool IsSingleColorLayout => this.viewportLayout == ViewportLayoutMode.SingleColor;
+        public bool IsSingleDepthLayout => this.viewportLayout == ViewportLayoutMode.SingleDepth;
+        public bool IsPipLayout => this.viewportLayout == ViewportLayoutMode.PipOverlay;
+
+        public PhysicalSetupProfile ActiveProfile
+        {
+            get { return this.activeProfile; }
+            set { if (this.activeProfile != value) { this.SetProfile(value); } }
+        }
+
+        public bool IsDeskProfile => this.activeProfile == PhysicalSetupProfile.Desk;
+        public bool IsFullRoomProfile => this.activeProfile == PhysicalSetupProfile.FullRoom;
+        public bool IsScanProfile => this.activeProfile == PhysicalSetupProfile.Handheld3DScan;
+
+        public bool IsDemoMode
+        {
+            get { return this.isDemoMode; }
+            set
+            {
+                if (this.isDemoMode != value)
+                {
+                    this.isDemoMode = value;
+                    this.engine.SetDemoMode(value);
+                    this.OnPropertyChanged();
+                    this.OnPropertyChanged(nameof(this.SourceBadgeText));
+                }
+            }
+        }
+
+        public string SourceBadgeText => this.isDemoMode ? "DEMO SIM" : "LIVE USB";
+
+        public ColorVisualMode ColorMode
+        {
+            get { return this.colorMode; }
+            set
+            {
+                if (this.colorMode != value)
+                {
+                    this.colorMode = value;
+                    this.engine.SetColorMode(value);
+                    this.OnPropertyChanged();
+                    this.OnPropertyChanged(nameof(this.IsInfraredMode));
+                }
+            }
+        }
+
+        public bool IsInfraredMode => this.colorMode == ColorVisualMode.Infrared640x480Fps30;
+
+        public DepthResolutionMode DepthResolution
+        {
+            get { return this.depthResolution; }
+            set
+            {
+                if (this.depthResolution != value)
+                {
+                    this.depthResolution = value;
+                    this.engine.SetDepthResolution(value);
+                    this.OnPropertyChanged();
+                }
+            }
+        }
+
+        public DepthRenderMode DepthRenderMode
+        {
+            get { return this.depthRenderMode; }
+            set
+            {
+                if (this.depthRenderMode != value)
+                {
+                    this.depthRenderMode = value;
+                    this.engine.SetDepthRenderMode(value);
+                    this.OnPropertyChanged();
+                }
+            }
+        }
+
+        public SkeletonSmoothingPreset SmoothingPreset
+        {
+            get { return this.smoothingPreset; }
+            set
+            {
+                if (this.smoothingPreset != value)
+                {
+                    this.smoothingPreset = value;
+                    this.engine.SetSmoothingPreset(value);
+                    this.OnPropertyChanged();
+                }
+            }
+        }
+
+        public bool NearModeEnabled
+        {
+            get { return this.nearModeEnabled; }
+            set
+            {
+                if (this.nearModeEnabled != value)
+                {
+                    this.nearModeEnabled = value;
+                    this.engine.SetNearMode(value);
+                    this.OnPropertyChanged();
+                }
+            }
+        }
+
+        public bool SeatedModeEnabled
+        {
+            get { return this.seatedModeEnabled; }
+            set
+            {
+                if (this.seatedModeEnabled != value)
+                {
+                    this.seatedModeEnabled = value;
+                    this.engine.SetSeatedMode(value);
+                    this.OnPropertyChanged();
+                }
+            }
+        }
+
+        public bool SkeletonEnabled
+        {
+            get { return this.skeletonEnabled; }
+            set
+            {
+                if (this.skeletonEnabled != value)
+                {
+                    this.skeletonEnabled = value;
+                    this.engine.SetSkeletonEnabled(value);
+                    this.OnPropertyChanged();
+                }
+            }
+        }
+
+        public bool IrEmitterOff
+        {
+            get { return this.irEmitterOff; }
+            set
+            {
+                if (this.irEmitterOff != value)
+                {
+                    this.irEmitterOff = value;
+                    this.engine.SetIrEmitterOff(value);
+                    this.OnPropertyChanged();
+                }
+            }
+        }
+
+        public bool TacticalCyanIrTint
+        {
+            get { return this.tacticalCyanIrTint; }
+            set
+            {
+                if (this.tacticalCyanIrTint != value)
+                {
+                    this.tacticalCyanIrTint = value;
+                    this.engine.TacticalCyanIrTint = value;
+                    this.OnPropertyChanged();
+                }
+            }
+        }
+
+        public bool IsDeckExpanded
+        {
+            get { return this.isDeckExpanded; }
+            set { if (this.isDeckExpanded != value) { this.isDeckExpanded = value; this.OnPropertyChanged(); } }
+        }
+
+        public int TiltSliderValue
+        {
+            get { return this.tiltSliderValue; }
+            set
+            {
+                if (this.tiltSliderValue != value)
+                {
+                    this.tiltSliderValue = value;
+                    this.engine.RequestTiltAngle(value);
+                    this.OnPropertyChanged();
+                }
+            }
+        }
+
+        public int CurrentTiltAngle { get { return this.currentTiltAngle; } private set { this.currentTiltAngle = value; this.OnPropertyChanged(); } }
+        public bool IsTiltCoolingDown { get { return this.isTiltCoolingDown; } private set { this.isTiltCoolingDown = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.TiltCooldownLabel)); } }
+        public int TiltCooldownRemainingMs { get { return this.tiltCooldownRemainingMs; } private set { this.tiltCooldownRemainingMs = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.TiltCooldownLabel)); } }
+        public string TiltCooldownLabel => this.isTiltCoolingDown ? string.Format("COOLDOWN {0:0.0}s", this.tiltCooldownRemainingMs / 1000.0) : "MOTOR READY";
+
+        public double PitchDegrees { get { return this.pitchDegrees; } private set { this.pitchDegrees = value; this.OnPropertyChanged(); } }
+        public double RollDegrees { get { return this.rollDegrees; } private set { this.rollDegrees = value; this.OnPropertyChanged(); } }
+
+        public double ColorFps { get { return this.colorFps; } private set { this.colorFps = value; this.OnPropertyChanged(); } }
+        public double DepthFps { get { return this.depthFps; } private set { this.depthFps = value; this.OnPropertyChanged(); } }
+        public double SkeletonFps { get { return this.skeletonFps; } private set { this.skeletonFps = value; this.OnPropertyChanged(); } }
+        public int ActiveUsers { get { return this.activeUsers; } private set { this.activeUsers = value; this.OnPropertyChanged(); } }
+        public double PrimaryUserDistanceMeters { get { return this.primaryUserDistanceMeters; } private set { this.primaryUserDistanceMeters = value; this.OnPropertyChanged(); } }
+        public double MemoryMb { get { return this.memoryMb; } private set { this.memoryMb = value; this.OnPropertyChanged(); } }
+        public bool IrWashoutWarning { get { return this.irWashoutWarning; } private set { this.irWashoutWarning = value; this.OnPropertyChanged(); } }
+        public bool TooNearWarning { get { return this.tooNearWarning; } private set { this.tooNearWarning = value; this.OnPropertyChanged(); } }
+        public bool AudioResetFlash { get { return this.audioResetFlash; } private set { this.audioResetFlash = value; this.OnPropertyChanged(); } }
+
+        public SensorConnectionState ConnectionState { get { return this.connectionState; } private set { this.connectionState = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.ConnectionBadgeText)); } }
+        public string ConnectionBadgeText => this.connectionState.ToString().ToUpperInvariant();
+        public string StatusMessage { get { return this.statusMessage; } private set { this.statusMessage = value; this.OnPropertyChanged(); } }
+        public string SensorModelName { get { return this.sensorModelName; } private set { this.sensorModelName = value; this.OnPropertyChanged(); } }
+        public string SpeechSummary { get { return this.speechSummary; } private set { this.speechSummary = value; this.OnPropertyChanged(); } }
+        public string UsbHealthMessage { get { return this.usbHealthMessage; } private set { this.usbHealthMessage = value; this.OnPropertyChanged(); } }
+        public UsbHealthLevel UsbHealthLevel { get { return this.usbHealthLevel; } private set { this.usbHealthLevel = value; this.OnPropertyChanged(); } }
+
+        public bool SupportsNearMode { get { return this.supportsNearMode; } private set { this.supportsNearMode = value; this.OnPropertyChanged(); } }
+        public bool SupportsIrToggle { get { return this.supportsIrToggle; } private set { this.supportsIrToggle = value; this.OnPropertyChanged(); } }
+        public bool SupportsCameraSettings { get { return this.supportsCameraSettings; } private set { this.supportsCameraSettings = value; this.OnPropertyChanged(); } }
+
+        public string RulerPixelText { get { return this.rulerPixelText; } private set { this.rulerPixelText = value; this.OnPropertyChanged(); } }
+        public string RulerDepthText { get { return this.rulerDepthText; } private set { this.rulerDepthText = value; this.OnPropertyChanged(); } }
+        public string RulerCoordText { get { return this.rulerCoordText; } private set { this.rulerCoordText = value; this.OnPropertyChanged(); } }
+        public string RulerPlayerText { get { return this.rulerPlayerText; } private set { this.rulerPlayerText = value; this.OnPropertyChanged(); } }
+        public string RulerStatusText { get { return this.rulerStatusText; } private set { this.rulerStatusText = value; this.OnPropertyChanged(); } }
+        public string LatestLogText { get { return this.latestLogText; } private set { this.latestLogText = value; this.OnPropertyChanged(); } }
+
+        // Pro Camera Settings
+        public bool CamAutoExposure { get { return this.camAutoExposure; } set { this.camAutoExposure = value; this.OnPropertyChanged(); this.PushCameraSettings(); } }
+        public double CamExposureTime { get { return this.camExposureTime; } set { this.camExposureTime = value; this.OnPropertyChanged(); } }
+        public double CamGain { get { return this.camGain; } set { this.camGain = value; this.OnPropertyChanged(); } }
+        public bool CamAutoWhiteBalance { get { return this.camAutoWhiteBalance; } set { this.camAutoWhiteBalance = value; this.OnPropertyChanged(); this.PushCameraSettings(); } }
+        public int CamWhiteBalance { get { return this.camWhiteBalance; } set { this.camWhiteBalance = value; this.OnPropertyChanged(); } }
+        public double CamBrightness { get { return this.camBrightness; } set { this.camBrightness = value; this.OnPropertyChanged(); } }
+        public double CamContrast { get { return this.camContrast; } set { this.camContrast = value; this.OnPropertyChanged(); } }
+        public double CamSaturation { get { return this.camSaturation; } set { this.camSaturation = value; this.OnPropertyChanged(); } }
+        public double CamSharpness { get { return this.camSharpness; } set { this.camSharpness = value; this.OnPropertyChanged(); } }
+        public double CamGamma { get { return this.camGamma; } set { this.camGamma = value; this.OnPropertyChanged(); } }
+        public int CamPowerLineFreq { get { return this.camPowerLineFreq; } set { this.camPowerLineFreq = value; this.OnPropertyChanged(); this.PushCameraSettings(); } }
+
+        public void UpdateDepthRuler(double normalizedX, double normalizedY)
+        {
+            if (this.depthBitmap == null) return;
+            int px = (int)Math.Round(Math.Max(0, Math.Min(1, normalizedX)) * (this.depthBitmap.PixelWidth - 1));
+            int py = (int)Math.Round(Math.Max(0, Math.Min(1, normalizedY)) * (this.depthBitmap.PixelHeight - 1));
+
+            DepthRulerReading reading = this.engine.MeasureDepthPoint(px, py);
+            if (reading == null) return;
+
+            this.RulerPixelText = string.Format("{0,3}, {1,3}", reading.PixelX, reading.PixelY);
+            this.RulerDepthText = reading.IsKnownDepth ? string.Format("{0} mm", reading.DepthMm) : "--- mm";
+            this.RulerCoordText = reading.IsKnownDepth
+                ? string.Format("X:{0:+0.00;-0.00;0.00}  Y:{1:+0.00;-0.00;0.00}  Z:{2:0.00} m", reading.CameraX, reading.CameraY, reading.CameraZ)
+                : "X: --  Y: --  Z: -- m";
+            this.RulerPlayerText = reading.PlayerIndex > 0 ? "USER " + reading.PlayerIndex : "NONE";
+            this.RulerStatusText = reading.StatusText;
+        }
+
+        private void SetProfile(PhysicalSetupProfile profile)
+        {
+            this.activeProfile = profile;
+            this.engine.ApplyProfile(profile);
+
+            var cfg = SetupProfilePresets.Get(profile);
+            this.nearModeEnabled = cfg.NearModeEnabled;
+            this.seatedModeEnabled = cfg.SeatedModeEnabled;
+            this.skeletonEnabled = cfg.SkeletonEnabled;
+            this.colorMode = cfg.ColorMode;
+            this.depthResolution = cfg.DepthResolution;
+            this.smoothingPreset = cfg.SmoothingPreset;
+            this.tiltSliderValue = cfg.RecommendedTiltAngle;
+
+            this.OnPropertyChanged(nameof(this.ActiveProfile));
+            this.OnPropertyChanged(nameof(this.IsDeskProfile));
+            this.OnPropertyChanged(nameof(this.IsFullRoomProfile));
+            this.OnPropertyChanged(nameof(this.IsScanProfile));
+            this.OnPropertyChanged(nameof(this.NearModeEnabled));
+            this.OnPropertyChanged(nameof(this.SeatedModeEnabled));
+            this.OnPropertyChanged(nameof(this.SkeletonEnabled));
+            this.OnPropertyChanged(nameof(this.ColorMode));
+            this.OnPropertyChanged(nameof(this.DepthResolution));
+            this.OnPropertyChanged(nameof(this.SmoothingPreset));
+            this.OnPropertyChanged(nameof(this.TiltSliderValue));
+            this.OnPropertyChanged(nameof(this.IsInfraredMode));
+        }
+
+        private void PushCameraSettings()
+        {
+            this.engine.ApplyCameraSettings(new CameraSettingsState
+            {
+                AutoExposure = this.camAutoExposure,
+                ExposureTime = this.camExposureTime,
+                Gain = this.camGain,
+                AutoWhiteBalance = this.camAutoWhiteBalance,
+                WhiteBalance = this.camWhiteBalance,
+                Brightness = this.camBrightness,
+                Contrast = this.camContrast,
+                Saturation = this.camSaturation,
+                Sharpness = this.camSharpness,
+                Gamma = this.camGamma,
+                PowerLineFrequency = this.camPowerLineFreq
+            });
+        }
+
+        private void CaptureSnapshot()
+        {
+            this.engine.SaveSnapshot(this.snapshotDirectory);
+        }
+
+        private void OnEngineColorFrameReady(object sender, VideoFrameBuffer frame)
+        {
+            if (frame == null || frame.Bgra32Pixels == null) return;
+            if (Interlocked.Exchange(ref this.colorRenderPending, 1) != 0) return;
+
+            int w = frame.Width;
+            int h = frame.Height;
+            byte[] src = frame.Bgra32Pixels;
+
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
+            {
+                try
+                {
+                    if (this.colorBitmap == null || this.colorBitmap.PixelWidth != w || this.colorBitmap.PixelHeight != h)
+                    {
+                        this.ColorBitmap = new WriteableBitmap(w, h, 96, 96, PixelFormats.Bgra32, null);
+                    }
+
+                    this.colorBitmap.WritePixels(new Int32Rect(0, 0, w, h), src, w * 4, 0);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref this.colorRenderPending, 0);
+                }
+            }));
+        }
+
+        private void OnEngineDepthFrameReady(object sender, DepthFrameBuffer frame)
+        {
+            if (frame == null || frame.Bgra32Pixels == null) return;
+            if (Interlocked.Exchange(ref this.depthRenderPending, 1) != 0) return;
+
+            int w = frame.Width;
+            int h = frame.Height;
+            byte[] src = frame.Bgra32Pixels;
+
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
+            {
+                try
+                {
+                    if (this.depthBitmap == null || this.depthBitmap.PixelWidth != w || this.depthBitmap.PixelHeight != h)
+                    {
+                        this.DepthBitmap = new WriteableBitmap(w, h, 96, 96, PixelFormats.Bgra32, null);
+                    }
+
+                    this.depthBitmap.WritePixels(new Int32Rect(0, 0, w, h), src, w * 4, 0);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref this.depthRenderPending, 0);
+                }
+            }));
+        }
+
+        private void OnEngineTelemetryUpdated(object sender, TelemetrySnapshot snap)
+        {
+            if (Interlocked.Exchange(ref this.telemetryPending, 1) != 0) return;
+
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+            {
+                try
+                {
+                    this.ConnectionState = snap.ConnectionState;
+                    this.StatusMessage = snap.StatusMessage;
+                    this.ColorFps = snap.ColorFps;
+                    this.DepthFps = snap.DepthFps;
+                    this.SkeletonFps = snap.SkeletonFps;
+                    this.ActiveUsers = snap.ActiveUsers;
+                    this.PrimaryUserDistanceMeters = snap.PrimaryUserDistanceMeters;
+                    this.CurrentTiltAngle = snap.ElevationAngle;
+                    this.IsTiltCoolingDown = snap.IsTiltCoolingDown;
+                    this.TiltCooldownRemainingMs = snap.TiltCooldownRemainingMs;
+                    this.PitchDegrees = snap.PitchDegrees;
+                    this.RollDegrees = snap.RollDegrees;
+                    this.IrWashoutWarning = snap.IrWashoutWarning;
+                    this.TooNearWarning = snap.TooNearWarning;
+                    this.UsbHealthLevel = snap.UsbHealthLevel;
+                    this.UsbHealthMessage = snap.UsbHealthMessage;
+                    this.MemoryMb = snap.MemoryMb;
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref this.telemetryPending, 0);
+                }
+            }));
+        }
+
+        private void OnEngineCapabilitiesChanged(object sender, SensorCapabilities caps)
+        {
+            this.uiDispatcher.BeginInvoke((Action)(() => this.ApplyCapabilities(caps)));
+        }
+
+        private void ApplyCapabilities(SensorCapabilities caps)
+        {
+            if (caps == null) return;
+            this.SensorModelName = caps.SensorModelName;
+            this.SpeechSummary = caps.InstalledSpeechSummary;
+            this.SupportsNearMode = caps.SupportsNearMode;
+            this.SupportsIrToggle = caps.SupportsInfraredEmitterToggle;
+            this.SupportsCameraSettings = caps.SupportsCameraSettings;
+        }
+
+        private void OnEngineLogEmitted(object sender, EngineLogEntry entry)
+        {
+            if (entry == null) return;
+            string line = entry.ToString();
+            this.uiDispatcher.BeginInvoke((Action)(() =>
+            {
+                this.LatestLogText = line;
+                this.EventLogs.Insert(0, line);
+                while (this.EventLogs.Count > 50)
+                {
+                    this.EventLogs.RemoveAt(this.EventLogs.Count - 1);
+                }
+            }));
+        }
+
+        private void OnBodyFrameReady(object sender, BodyFrameData body)
+        {
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
+            {
+                this.BodyFrameUpdated?.Invoke(this, body);
+            }));
+        }
+
+        private void OnMatteFrameReady(object sender, MatteFrameData matte)
+        {
+            if (matte == null || matte.Bgra32Pixels == null) return;
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
+            {
+                if (this.matteBitmap == null || this.matteBitmap.PixelWidth != matte.Width || this.matteBitmap.PixelHeight != matte.Height)
+                {
+                    this.MatteBitmap = new WriteableBitmap(matte.Width, matte.Height, 96, 96, PixelFormats.Bgra32, null);
+                }
+                this.matteBitmap.WritePixels(new Int32Rect(0, 0, matte.Width, matte.Height), matte.Bgra32Pixels, matte.Width * 4, 0);
+                this.MatteStatusText = matte.StatusMessage;
+            }));
+        }
+
+        private void OnAudioTelemetryUpdated(object sender, AudioTelemetryData data)
+        {
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+            {
+                this.AudioRuntimeStatus = data.ActiveRuntimeStatus;
+                this.PcmBufferedMs = data.PcmBufferedMs;
+                if (this.audioReArmCount != data.AudioReArmCount)
+                {
+                    this.audioReArmCount = data.AudioReArmCount;
+                    this.OnPropertyChanged(nameof(this.AudioReArmLabel));
+                }
+                this.AudioTelemetryUpdated?.Invoke(this, data);
+            }));
+        }
+
+        private void OnSpeechRecognized(object sender, SpeechRecognitionEvent evt)
+        {
+            if (evt == null) return;
+            this.uiDispatcher.BeginInvoke((Action)(() =>
+            {
+                string line = string.Format("[{0:HH:mm:ss}] ({1:0%}) \"{2}\" @ {3:+0;-0;0}°", evt.Timestamp, evt.Confidence, evt.Text, evt.SoundAngleDeg);
+                this.SpeechTranscripts.Insert(0, line);
+                while (this.SpeechTranscripts.Count > 30) this.SpeechTranscripts.RemoveAt(this.SpeechTranscripts.Count - 1);
+
+                switch (evt.Text.ToLowerInvariant())
+                {
+                    case "tilt up": this.TiltSliderValue = Math.Min(27, this.CurrentTiltAngle + 5); break;
+                    case "tilt down": this.TiltSliderValue = Math.Max(-27, this.CurrentTiltAngle - 5); break;
+                    case "level": this.TiltSliderValue = 0; break;
+                    case "infrared mode": this.ColorMode = ColorVisualMode.Infrared640x480Fps30; break;
+                    case "color mode": this.ColorMode = ColorVisualMode.Rgb640x480Fps30; break;
+                    case "desk profile": this.SetProfile(PhysicalSetupProfile.Desk); break;
+                    case "room profile": this.SetProfile(PhysicalSetupProfile.FullRoom); break;
+                    case "scan profile": this.SetProfile(PhysicalSetupProfile.Handheld3DScan); break;
+                    case "x-ray skull": this.SelectedWorkspaceIndex = 2; break;
+                    case "take snapshot": this.CaptureSnapshot(); break;
+                }
+            }));
+        }
+
+        private void OnInteractionTelemetryUpdated(object sender, InteractionTelemetryData data)
+        {
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
+            {
+                this.InteractionTelemetryUpdated?.Invoke(this, data);
+            }));
+        }
+
+        private void OnFusionPreviewReady(object sender, byte[] bgra32)
+        {
+            if (bgra32 == null) return;
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
+            {
+                this.fusionBitmap.WritePixels(new Int32Rect(0, 0, 640, 480), bgra32, 640 * 4, 0);
+            }));
+        }
+
+        private void OnFusionTelemetryUpdated(object sender, FusionTelemetryData data)
+        {
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+            {
+                this.FusionAlignmentEnergy = data.AlignmentEnergy;
+                this.FusionFramesIntegrated = data.FramesIntegrated;
+                this.FusionStatusText = data.StatusMessage;
+            }));
+        }
+
+        private void OnBridgeAuditAdded(object sender, BridgeAuditEntry entry)
+        {
+            if (entry == null) return;
+            string line = entry.ToString();
+            this.uiDispatcher.BeginInvoke((Action)(() =>
+            {
+                this.BridgeAuditLogs.Insert(0, line);
+                while (this.BridgeAuditLogs.Count > 60) this.BridgeAuditLogs.RemoveAt(this.BridgeAuditLogs.Count - 1);
+            }));
+        }
+
+        private void OnBridgeStatusChanged(object sender, BridgeStatusSnapshot snap)
+        {
+            if (snap == null) return;
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+            {
+                this.IsBridgeRunning = snap.IsRunning;
+                this.IsAgentActive = snap.IsAgentActive;
+                this.bridgeOscPackets = snap.OscPacketsSent;
+                this.OnPropertyChanged(nameof(this.BridgeOscPacketsLabel));
+                this.BridgeMetricsText = string.Format("WS Clients: {0}  |  Requests: {1}  |  Denied: {2}", snap.ConnectedWebSocketClients, snap.TotalRequests, snap.DeniedRequests);
+                this.BridgeEndpointsText = snap.IsRunning
+                    ? string.Format(
+                        "Web Dashboard:   {0}/\nOBS Matte:       {1}\nOBS Active IR:   {2}\nREST OpenAPI:    {3}\nMCP HTTP:        {4}\nWS Telemetry:    {5}\nWS 16kHz PCM:    {6}",
+                        snap.BaseUrl, snap.ObsMatteUrl, snap.ObsIrUrl, snap.OpenApiUrl, snap.McpUrl, snap.WebSocketTelemetryUrl, snap.WebSocketAudioPcmUrl)
+                    : "Start Bridge to expose Web / OBS / REST / MCP / WebSocket / PCM endpoints.";
+            }));
+        }
+
+        private static ObservableCollection<WorkspaceDescriptor> BuildWorkspaceCatalog()
+        {
+            return new ObservableCollection<WorkspaceDescriptor>
+            {
+                new WorkspaceDescriptor
+                {
+                    Index = 1,
+                    ShortTitle = "1. Lab",
+                    FullTitle = "Streams & Diagnostics Lab",
+                    PhaseBadge = "PHASE 1 · ACTIVE",
+                    Description = "RGB / High-Res RGB / Active IR / Depth / Coordinate Mapping / Hover 3D Depth Ruler / Snapshot Capture.",
+                    PlannedCapabilities = "Active now."
+                },
+                new WorkspaceDescriptor
+                {
+                    Index = 2,
+                    ShortTitle = "2. Body",
+                    FullTitle = "Body, Face & Kinetics Lab",
+                    PhaseBadge = "PHASE 2 · PLANNED",
+                    Description = "20-joint Standing / 10-joint Seated skeleton overlay, bone orientations, Inferred-joint amber filtering, joint-angle calculator (Idea F1 foundation), 3D Candide face mesh, 6-DOF head pose, and 6 Animation Unit telemetry meters.",
+                    PlannedCapabilities = "Microsoft.Kinect.Skeleton · Microsoft.Kinect.Toolkit.FaceTracking · JSON/CSV Recorder"
+                },
+                new WorkspaceDescriptor
+                {
+                    Index = 3,
+                    ShortTitle = "3. Scan",
+                    FullTitle = "3D Fusion Scanner Studio (Idea B)",
+                    PhaseBadge = "PHASE 2 (FINAL) · PLANNED",
+                    Description = "GPU-accelerated Kinect Fusion (GTX 1050 Ti AMP) with Handheld Orbit small-object workflow (plus Experimental Turntable), Portrait Head Bust (throttled Face-Tracking auto-box), and Room Corner presets. Includes alignment-energy gauge, Camera Pose Finder relocalization, and .PLY (colored default) / .OBJ / .STL export.",
+                    PlannedCapabilities = "Microsoft.Kinect.Toolkit.Fusion · CameraPoseFinder · Isolated GPU/VRAM Profiling"
+                },
+                new WorkspaceDescriptor
+                {
+                    Index = 4,
+                    ShortTitle = "4. Matte",
+                    FullTitle = "Green-Screen & Virtual Studio",
+                    PhaseBadge = "PHASE 2 · PLANNED",
+                    Description = "Depth-keyed RGBA foreground cutout (1 tracked user) with optional alpha-feather edge cleanup for Seated/Near mode, solid chroma/blur/custom backdrop selector, and one-click OBS Bridge output.",
+                    PlannedCapabilities = "Microsoft.Kinect.Toolkit.BackgroundRemoval · Morphological Edge Smoothing"
+                },
+                new WorkspaceDescriptor
+                {
+                    Index = 5,
+                    ShortTitle = "5. Audio",
+                    FullTitle = "Audio Radar & Multi-Runtime Voice Console",
+                    PhaseBadge = "PHASE 2/3 · PLANNED",
+                    Description = "4-mic linear array polar beamforming radar (-50° to +50°), waveform/RMS oscilloscope, AEC/noise suppression, and hot-swappable ISpeechProvider selector across all 3 runtimes: Windows System.Speech, Microsoft Speech Platform v11 (Kinect model — detected installed!), and Phase 3 Local Python Whisper PCM Bridge.",
+                    PlannedCapabilities = "System.Speech · Microsoft.Speech v11 (SR_MS_en-US_Kinect_11.0) · 16 kHz PCM Stream"
+                },
+                new WorkspaceDescriptor
+                {
+                    Index = 6,
+                    ShortTitle = "6. Touch",
+                    FullTitle = "Touchless & Adaptive UI Lab (Idea D Prototype)",
+                    PhaseBadge = "PHASE 2 · PLANNED",
+                    Description = "Hysteresis-smoothed AdaptiveUi distance zones (Far / Medium / Touch), 2-point Sensor-to-Screen calibration wizard, customizable air-grip & push command tiles (<=2.5-3m optimal), and Voice-Only sunlight IR washout fallback.",
+                    PlannedCapabilities = "Microsoft.Kinect.Toolkit.Controls · InteractionStream · AdaptiveZoneLogic"
+                },
+                new WorkspaceDescriptor
+                {
+                    Index = 7,
+                    ShortTitle = "7. Apps",
+                    FullTitle = "Applied Modes (Ideas C, D, E, F1 & F2)",
+                    PhaseBadge = "PHASE 4 · PLANNED",
+                    Description = "Runnable mini-apps powered by KinectCore: Smart Desk Companion (calibrated 10-joint posture, TooNear guard, discrete sit/stand tilt), Hands-Free Workshop Display, Spatial Night-Vision Sentry (1-4m Active IR + 3D tripwires + audio corroboration), Rehab/Fitness Kinetics (non-medical wellness), and 6-user PlayerIndex Interactive Art & MIDI/OSC Instrument.",
+                    PlannedCapabilities = "Full KinectCore Composition · Local Event Logging · Webhook / MCP Triggers"
+                },
+                new WorkspaceDescriptor
+                {
+                    Index = 8,
+                    ShortTitle = "8. Bridge",
+                    FullTitle = "Universal KinectBridge & Agent Hub (Idea A)",
+                    PhaseBadge = "PHASE 3 · PLANNED",
+                    Description = "Tray-capable dual-plane hub: Layer 4A Data Plane (WebSocket JSON/binary/16 kHz PCM, fused OSC/UDP Blender mocap, OBS Spout2/Browser Source) + Layer 4B Control & Agent Plane (Local REST /api/v1, MCP Streamable HTTP /mcp + stdio shim, 4 privacy switches, Bearer token, amber AGENT ACTIVE badge & audit log).",
+                    PlannedCapabilities = "WebSockets · OSC/UDP · Spout2/OBS · REST/OpenAPI · MCP Server"
+                }
+            };
+        }
+
+        private void OnPropertyChanged([CallerMemberName] string name = null)
+        {
+            this.PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        }
+
+        public void Dispose()
+        {
+            this.bridgeServer.Dispose();
+            this.engine.Dispose();
+        }
+    }
+}

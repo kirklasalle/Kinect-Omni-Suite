@@ -1,0 +1,13 @@
+# Kinect Omni-Suite Wiki
+
+Welcome to the **Kinect Omni-Suite** documentation hub!
+
+**Kinect Omni-Suite** turns a classic **Kinect for Windows v1** into a sleek, dark-mode engineering telemetry cockpit (`v0.8.0` — `.NET Framework 4.8.1 x64`) complete with a real scientific **BodyParts3D X-Ray Mirror**, GPU **Kinect Fusion 3D scanner**, depth-keyed **OBS green-screen**, **4-mic beamforming radar**, **Blender OSC mocap**, and a local **REST API + MCP Server** for AI agents.
+
+## Pages
+- [[Architecture-4-Layers]] — `KinectCore`, Hardware Deck, WPF Workspaces, and Dual-Plane `KinectBridge` (4A/4B)
+- [[Workspaces-Guide]] — Walkthrough of Workspaces 1 through 8
+- [[Anatomy-XRay-Mirror]] — Offline BodyParts3D pack (`xray-mirror` + `organui/skeleton-3d`) & CC BY-SA 2.1 JP notes
+- [[KinectBridge-REST-and-MCP]] — Endpoints, 9 MCP tools, 4 resources, privacy guardrails & `stdio` shim
+- [[Hardware-Pitfalls-and-Tuning]] — All 17 verified SDK v1.8 quirks and mitigations
+- [[Hollywood-Voice-Stack-and-Roadmap]] — Option 3 PCM voice stack evaluation + Phase 4 roadmap

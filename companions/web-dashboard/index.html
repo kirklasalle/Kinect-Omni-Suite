@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kinect Omni-Suite — Live Web &amp; Three.js Dashboard</title>
+<style>
+  :root { --bg:#0B0E12; --panel:#12171E; --line:#25303F; --fg:#E6EDF3; --dim:#7D8B9D; --cyan:#00E5FF; --amber:#FFB300; --ok:#00E676; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 "Segoe UI",system-ui,sans-serif; }
+  header { display:flex; align-items:center; justify-content:space-between; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:15px; letter-spacing:.05em; }
+  .pill { font:11px/1 "Cascadia Mono",Consolas,monospace; padding:5px 9px; border-radius:3px; border:1px solid var(--line); color:var(--dim); }
+  .pill.on { border-color:var(--cyan); color:var(--cyan); background:rgba(0,229,255,.12); }
+  main { display:grid; grid-template-columns: 1fr 1fr 310px; gap:12px; padding:12px; height:calc(100vh - 48px); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:6px; overflow:hidden; display:flex; flex-direction:column; }
+  .card h2 { margin:0; padding:8px 12px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--cyan); border-bottom:1px solid var(--line); }
+  .viewport { flex:1; position:relative; background:#07090C; display:flex; align-items:center; justify-content:center; }
+  .viewport img { max-width:100%; max-height:100%; }
+  #gl { width:100%; height:100%; display:block; }
+  .controls { padding:12px; display:flex; flex-direction:column; gap:10px; overflow:auto; }
+  button { background:#181F29; color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:7px 10px; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--cyan); color:var(--cyan); }
+  .row { display:flex; gap:6px; }
+  .row button { flex:1; }
+  pre { margin:0; padding:10px; background:#0B0E12; border:1px solid var(--line); border-radius:4px; font:11px/1.45 "Cascadia Mono",Consolas,monospace; color:var(--cyan); overflow:auto; }
+  @media (max-width: 1000px) { main { grid-template-columns:1fr; height:auto; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>● KINECT OMNI-SUITE <span style="color:var(--cyan);font-size:12px">WEB / THREE.JS DASHBOARD</span></h1>
+  <div class="row" style="align-items:center;gap:8px">
+    <span id="wsBadge" class="pill">WS: CONNECTING</span>
+    <span id="distBadge" class="pill">DIST: -- m</span>
+  </div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Live Stream (<span id="streamLabel">RGB</span>)</h2>
+    <div class="viewport">
+      <img id="liveImg" src="/stream/frame.png?source=rgb" alt="Kinect Stream">
+    </div>
+    <div class="row" style="padding:8px;border-top:1px solid var(--line)">
+      <button onclick="setStream('rgb')">RGB / IR</button>
+      <button onclick="setStream('depth')">Depth</button>
+      <button onclick="setStream('matte')">Matte</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3D Skeleton · Fresnel X-Ray Shader (xray-mirror)</h2>
+    <div class="viewport"><canvas id="gl"></canvas></div>
+  </section>
+
+  <section class="card">
+    <h2>Controls &amp; Spatial Telemetry</h2>
+    <div class="controls">
+      <div class="row">
+        <button onclick="setProfile('desk')">Desk</button>
+        <button onclick="setProfile('full_room')">Room</button>
+        <button onclick="setProfile('handheld_scan')">3D Scan</button>
+      </div>
+      <div>
+        <label style="font-size:11px;color:var(--dim)">Motorized Tilt (<span id="tiltVal">0°</span>)</label>
+        <input id="tiltSlider" type="range" min="-27" max="27" value="0" style="width:100%" onchange="setTilt(this.value)">
+      </div>
+      <pre id="telemetryBox">Waiting for ws://.../ws/telemetry ...</pre>
+      <div style="font-size:10px;color:var(--dim)">
+        Fresnel X-Ray shader adapted from <b>Hashem Al-Ghaili / xray-mirror</b> (MIT). Anatomy data: BodyParts3D © DBCLS (CC BY-SA 2.1 JP).
+      </div>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+let streamMode = "rgb";
+window.setStream = s => { streamMode = s; document.getElementById("streamLabel").textContent = s.toUpperCase(); };
+window.setProfile = p => fetch("/api/v1/profile", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ profile: p }) });
+window.setTilt = deg => {
+  document.getElementById("tiltVal").textContent = deg + "°";
+  fetch("/api/v1/tilt", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ angle_deg: Number(deg) }) });
+};
+
+setInterval(() => {
+  const img = document.getElementById("liveImg");
+  img.src = `/stream/frame.png?source=${streamMode}&t=${Date.now()}`;
+}, 140);
+
+// WebSocket 30 Hz telemetry feed
+const wsProto = location.protocol === "https:" ? "wss://" : "ws://";
+const ws = new WebSocket(wsProto + location.host + "/ws/telemetry");
+const wsBadge = document.getElementById("wsBadge");
+const distBadge = document.getElementById("distBadge");
+const box = document.getElementById("telemetryBox");
+let latestJoints = null;
+
+ws.onopen = () => { wsBadge.textContent = "WS: LIVE"; wsBadge.classList.add("on"); };
+ws.onclose = () => { wsBadge.textContent = "WS: CLOSED"; wsBadge.classList.remove("on"); };
+ws.onmessage = ev => {
+  const d = JSON.parse(ev.data);
+  distBadge.textContent = `DIST: ${(d.primaryUserDistanceMeters || 0).toFixed(2)} m`;
+  latestJoints = d.joints;
+  box.textContent = JSON.stringify({
+    users: d.activeUsers,
+    distM: Number((d.primaryUserDistanceMeters || 0).toFixed(2)),
+    tiltDeg: d.elevationAngle,
+    pitch: Number((d.pitchDegrees || 0).toFixed(1)),
+    roll: Number((d.rollDegrees || 0).toFixed(1)),
+    face: d.face ? { yaw: Math.round(d.face.YawDeg), pitch: Math.round(d.face.PitchDeg), jaw: Number(d.face.JawLower.toFixed(2)) } : null,
+    audio: d.audio
+  }, null, 2);
+};
+
+// Three.js 3D X-Ray Viewport using Fresnel rim-glow shader inspired by xray-mirror
+import("https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js").then(THREE => {
+  const canvas = document.getElementById("gl");
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  const scene = new THREE.Scene();
+  const cam = new THREE.PerspectiveCamera(45, 1, 0.1, 20);
+  cam.position.set(0, 0.1, -2.5);
+  cam.lookAt(0, 0, 1.5);
+
+  const xrayMat = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(0x00E5FF) } },
+    vertexShader: `varying vec3 vN, vV; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform vec3 uColor; varying vec3 vN, vV; void main(){ float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.1); gl_FragColor = vec4(uColor, clamp(0.12 + 0.88 * rim, 0.0, 1.0)); }`,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+  });
+
+  const grid = new THREE.GridHelper(4, 16, 0x00E5FF, 0x25303F);
+  grid.position.set(0, -1.05, 1.6);
+  scene.add(grid);
+
+  const jointMeshes = {};
+  const sphereGeo = new THREE.SphereGeometry(0.036, 12, 12);
+
+  function resize() {
+    const r = canvas.parentElement.getBoundingClientRect();
+    renderer.setSize(Math.max(2, r.width), Math.max(2, r.height), false);
+    cam.aspect = Math.max(0.1, r.width / Math.max(1, r.height));
+    cam.updateProjectionMatrix();
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  function animate() {
+    requestAnimationFrame(animate);
+    if (latestJoints) {
+      for (const j of latestJoints) {
+        if (!jointMeshes[j.type]) {
+          const m = new THREE.Mesh(sphereGeo, xrayMat);
+          scene.add(m);
+          jointMeshes[j.type] = m;
+        }
+        jointMeshes[j.type].position.set(-j.x, j.y, j.z);
+      }
+    }
+    renderer.render(scene, cam);
+  }
+  animate();
+}).catch(() => {});
+</script>
+</body>
+</html>

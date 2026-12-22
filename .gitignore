@@ -1,0 +1,23 @@
+# Build outputs
+bin/
+obj/
+out/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.vscode/
+
+# Kinect recordings & 3D exports
+*.xed
+*.obj
+*.stl
+*.ply
+*.bvh
+Snapshots/
+
+# Temp / OS files
+Thumbs.db
+.DS_Store
+*.log

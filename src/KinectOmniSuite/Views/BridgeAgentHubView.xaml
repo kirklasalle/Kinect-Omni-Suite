@@ -1,0 +1,134 @@
+<UserControl x:Class="KinectOmniSuite.Views.BridgeAgentHubView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Background="{StaticResource CanvasBaseBrush}" Margin="10,10,10,8">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="360" />
+            <ColumnDefinition Width="10" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- LEFT COLUMN: Server Controls, Privacy Guardrails & OSC -->
+        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock Text="WORKSPACE 8 · KINECTBRIDGE &amp; MCP AGENT HUB (IDEA A)" Style="{StaticResource SectionHeaderText}" Foreground="{StaticResource AccentCyanBrush}" />
+
+                <Border Style="{StaticResource DeckCard}">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,8">
+                            <TextBlock Text="DUAL-PLANE SERVER (4A + 4B)" Style="{StaticResource SectionHeaderText}" DockPanel.Dock="Left" Margin="0" />
+                            <TextBlock Text="{Binding BridgeStatusBadge}" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                                       FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" DockPanel.Dock="Right" />
+                        </DockPanel>
+
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="80" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="PORT:" FontSize="10" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox Grid.Column="1" Text="{Binding BridgePort, Mode=TwoWay}" Background="#0B0E12"
+                                     Foreground="{StaticResource AccentCyanBrush}" BorderBrush="{StaticResource BorderHairlineBrush}"
+                                     FontFamily="{StaticResource MonoFont}" Padding="6,3" />
+                            <Button Grid.Column="2" Content="{Binding BridgeToggleButtonText}" Style="{StaticResource CyanActionButton}"
+                                    Margin="8,0,0,0" Command="{Binding ToggleBridgeCommand}" />
+                        </Grid>
+
+                        <CheckBox Content="Allow LAN Access (Workshop/Tablet — needs urlacl)" Style="{StaticResource AmberSwitch}"
+                                  IsChecked="{Binding BridgeAllowLan, Mode=TwoWay}" />
+
+                        <TextBlock Text="OPTIONAL BEARER TOKEN (FOR LAN / AGENTS)" FontSize="9" Foreground="{StaticResource TextMutedBrush}" Margin="0,8,0,3" />
+                        <TextBox Text="{Binding BridgeBearerToken, Mode=TwoWay}" Background="#0B0E12"
+                                 Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderHairlineBrush}"
+                                 FontFamily="{StaticResource MonoFont}" FontSize="10.5" Padding="6,3" />
+
+                        <Button Content="MINIMIZE TO SYSTEM TRAY DAEMON" Style="{StaticResource CockpitButton}"
+                                Margin="0,10,0,0" Click="MinimizeToTray_Click" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource DeckCard}">
+                    <StackPanel>
+                        <TextBlock Text="PRIVACY &amp; HARDWARE SAFETY GUARDRAILS" Style="{StaticResource SectionHeaderText}" Foreground="{StaticResource AccentAmberBrush}" />
+                        <CheckBox Content="Read Telemetry &amp; Status (non-visual JSON)" Style="{StaticResource CockpitSwitch}"
+                                  IsChecked="{Binding BridgeAllowTelemetry, Mode=TwoWay}" />
+                        <CheckBox Content="Allow Camera Captures (RGB / IR / Matte)" Style="{StaticResource AmberSwitch}"
+                                  IsChecked="{Binding BridgeAllowCamera, Mode=TwoWay}" />
+                        <CheckBox Content="Allow Audio / Speech Transcripts" Style="{StaticResource AmberSwitch}"
+                                  IsChecked="{Binding BridgeAllowAudio, Mode=TwoWay}" />
+                        <CheckBox Content="Allow Hardware Control (Tilt / Profile / Fusion)" Style="{StaticResource AmberSwitch}"
+                                  IsChecked="{Binding BridgeAllowHardware, Mode=TwoWay}" />
+                        <TextBlock Text="Denied calls are blocked, logged, and flash the amber AGENT badge."
+                                   FontSize="9" Foreground="{StaticResource TextMutedBrush}" Margin="0,6,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource DeckCard}" Margin="0">
+                    <StackPanel>
+                        <TextBlock Text="OSC / UDP BLENDER MOCAP STREAMER" Style="{StaticResource SectionHeaderText}" />
+                        <CheckBox Content="Enable Fused OSC Stream (Skeleton+Face+Hands)" Style="{StaticResource CockpitSwitch}"
+                                  IsChecked="{Binding BridgeOscEnabled, Mode=TwoWay}" />
+                        <Grid Margin="0,6,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="72" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0" Text="{Binding BridgeOscHost, Mode=TwoWay}" Background="#0B0E12"
+                                     Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderHairlineBrush}"
+                                     FontFamily="{StaticResource MonoFont}" Padding="6,3" />
+                            <TextBox Grid.Column="2" Text="{Binding BridgeOscPort, Mode=TwoWay}" Background="#0B0E12"
+                                     Foreground="{StaticResource AccentCyanBrush}" BorderBrush="{StaticResource BorderHairlineBrush}"
+                                     FontFamily="{StaticResource MonoFont}" Padding="6,3" />
+                        </Grid>
+                        <TextBlock Text="{Binding BridgeOscPacketsLabel}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource TextMutedBrush}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- RIGHT COLUMN: Endpoints + Live Audit Log -->
+        <Grid Grid.Column="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="10" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0" Style="{StaticResource DeckCard}" Margin="0">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,8">
+                        <TextBlock Text="ACTIVE ENDPOINTS (LAYER 4A DATA + LAYER 4B REST / MCP)" Style="{StaticResource SectionHeaderText}" DockPanel.Dock="Left" Margin="0" />
+                        <Button DockPanel.Dock="Right" Content="OPEN WEB DASHBOARD" Style="{StaticResource CyanActionButton}"
+                                Command="{Binding OpenDashboardCommand}" />
+                    </DockPanel>
+
+                    <TextBlock Text="{Binding BridgeEndpointsText}" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                               Foreground="{StaticResource AccentCyanBrush}" LineHeight="19" TextWrapping="Wrap" />
+
+                    <Border Background="#0B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="3" Padding="8" Margin="0,8,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding BridgeMetricsText}" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <Border Grid.Row="2" Style="{StaticResource DeckCard}" Margin="0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="LIVE API &amp; MCP AGENT AUDIT LOG" Style="{StaticResource SectionHeaderText}" />
+                    <ListBox Grid.Row="1" ItemsSource="{Binding BridgeAuditLogs}" Background="#0B0E12"
+                             BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1"
+                             Foreground="{StaticResource TextPrimaryBrush}" FontFamily="{StaticResource MonoFont}" FontSize="10"
+                             ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

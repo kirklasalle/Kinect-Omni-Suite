@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kinect Omni-Suite — OBS Browser Source</title>
+<style>
+  html, body { margin:0; padding:0; width:100vw; height:100vh; overflow:hidden; background:transparent; }
+  img { width:100%; height:100%; object-fit:contain; display:block; }
+</style>
+</head>
+<body>
+<img id="feed" alt="">
+<script>
+  const params = new URLSearchParams(location.search);
+  const stream = params.get("stream") || "matte";
+  const fps = Math.max(5, Math.min(30, Number(params.get("fps") || 20)));
+  const img = document.getElementById("feed");
+  setInterval(() => { img.src = `/stream/frame.png?source=${encodeURIComponent(stream)}&t=${Date.now()}`; }, Math.round(1000 / fps));
+</script>
+</body>
+</html>

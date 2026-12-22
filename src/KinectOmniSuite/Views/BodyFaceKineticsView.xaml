@@ -1,0 +1,132 @@
+<UserControl x:Class="KinectOmniSuite.Views.BodyFaceKineticsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Background="{StaticResource CanvasBaseBrush}" Margin="10,10,10,8">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="10" />
+            <ColumnDefinition Width="290" />
+        </Grid.ColumnDefinitions>
+
+        <!-- MAIN STAGE: RGB Backdrop + 3D BodyParts3D Full Skeleton + 2D Labels/Telemetry Overlay -->
+        <Border Grid.Column="0" Background="#05070B" BorderBrush="{StaticResource BorderHairlineBrush}"
+                BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+            <Grid x:Name="StageGrid" SizeChanged="StageGrid_SizeChanged">
+                <!-- Live RGB Camera Layer (opacity controlled by Real-Me slider) -->
+                <Image x:Name="BackdropImage" Source="{Binding ColorBitmap}" Stretch="Uniform" Opacity="0.45" />
+
+                <!-- WPF 3D Viewport rendering REAL BodyParts3D Skull/Jaw/Brain/Muscles/Eyes/Hands + 14 Full-Body Segments -->
+                <Viewport3D x:Name="AnatomyViewport" IsHitTestVisible="False">
+                    <Viewport3D.Camera>
+                        <PerspectiveCamera x:Name="SceneCamera" Position="0,0.05,0" LookDirection="0,0,1" UpDirection="0,1,0" FieldOfView="45.6" />
+                    </Viewport3D.Camera>
+                    <ModelVisual3D>
+                        <ModelVisual3D.Content>
+                            <Model3DGroup>
+                                <AmbientLight Color="#283644" />
+                                <DirectionalLight Color="#9AE8FF" Direction="0.35,-0.55,0.75" />
+                                <DirectionalLight Color="#FFB87A" Direction="-0.55,0.25,0.65" />
+                            </Model3DGroup>
+                        </ModelVisual3D.Content>
+                    </ModelVisual3D>
+                    <ModelVisual3D x:Name="BodyRootVisual" />
+                    <ModelVisual3D x:Name="HeadRootVisual" />
+                </Viewport3D>
+
+                <!-- 2D Overlay: Telemetry Skeleton + 26 Non-Overlapping Anatomical Callouts + Hand X-Ray Lens -->
+                <Canvas x:Name="OverlayCanvas" IsHitTestVisible="False" />
+
+                <!-- Top-Left Status Badge -->
+                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" Padding="8,4"
+                        Background="#CC0B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="3">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="X-RAY MIRROR · BODYPARTS3D FULL SKELETON" FontSize="10" FontWeight="Bold"
+                                   Foreground="{StaticResource AccentCyanBrush}" />
+                        <TextBlock x:Name="MeshStatusText" Text="  |  LOADING..." FontFamily="{StaticResource MonoFont}"
+                                   FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Bottom Attribution Bar (CC BY-SA 2.1 JP required credit) -->
+                <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Padding="6,2"
+                        Background="#AA0B0E12" CornerRadius="2">
+                    <TextBlock Text="Anatomy: BodyParts3D © DBCLS (CC BY-SA 2.1 JP) · Head/Hands/Labels: Hashem Al-Ghaili xray-mirror (MIT) · Body: organui/skeleton-3d"
+                               FontSize="8.5" Foreground="{StaticResource TextMutedBrush}" />
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- RIGHT SIDEBAR: Layers, Look, Calibration, Joint Angles & Face AU Meters -->
+        <Border Grid.Column="2" Background="{StaticResource SurfacePanelBrush}"
+                BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="4">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
+                <StackPanel>
+                    <TextBlock Text="MODE &amp; LOOK" Style="{StaticResource SectionHeaderText}" Foreground="{StaticResource AccentCyanBrush}" />
+                    <Border Style="{StaticResource DeckCard}">
+                        <StackPanel>
+                            <CheckBox x:Name="CkXrayMirror" Content="3D Anatomical X-Ray Mirror" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
+                            <CheckBox x:Name="CkTelemetrySkel" Content="20-Joint Telemetry Overlay" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
+                            <CheckBox x:Name="CkSolidLook" Content="Solid Lit Look (vs X-Ray Glow)" IsChecked="False" Style="{StaticResource CockpitSwitch}" Checked="LookChanged" Unchecked="LookChanged" />
+                            <TextBlock Text="REAL-ME BLEND" Style="{StaticResource SectionHeaderText}" Margin="0,8,0,0" />
+                            <Slider x:Name="RealMeSlider" Minimum="0" Maximum="1" Value="0.45" Style="{StaticResource CockpitSlider}" ValueChanged="RealMeSlider_ValueChanged" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="ANATOMY LAYERS" Style="{StaticResource SectionHeaderText}" />
+                    <Border Style="{StaticResource DeckCard}">
+                        <StackPanel>
+                            <CheckBox x:Name="CkBody" Content="Full Body Skeleton (14 seg.)" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
+                            <CheckBox x:Name="CkSkull" Content="Skull &amp; Hinged Jaw" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
+                            <CheckBox x:Name="CkBrain" Content="Brain (Cerebrum + Hindbrain)" IsChecked="False" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
+                            <CheckBox x:Name="CkMuscles" Content="Facial Muscles" IsChecked="False" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
+                            <CheckBox x:Name="CkEyes" Content="Eyes" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
+                            <CheckBox x:Name="CkLabels" Content="26 Anatomical Callout Labels" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
+                            <CheckBox x:Name="CkHandLens" Content="Hand-Tracked X-Ray Lens" IsChecked="False" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="FIT-TO-HEAD CALIBRATION" Style="{StaticResource SectionHeaderText}" />
+                    <Border Style="{StaticResource DeckCard}">
+                        <StackPanel>
+                            <TextBlock Text="Scale" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" />
+                            <Slider x:Name="FitScaleSlider" Minimum="0.7" Maximum="1.4" Value="1.0" Style="{StaticResource CockpitSlider}" />
+                            <TextBlock Text="Vertical Offset" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" />
+                            <Slider x:Name="FitYSlider" Minimum="-0.15" Maximum="0.15" Value="0.0" Style="{StaticResource CockpitSlider}" />
+                            <Button Content="RESET FIT" Style="{StaticResource CockpitButton}" Margin="0,4,0,0" Click="ResetFit_Click" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="JOINT ANGLES (IDEA F1)" Style="{StaticResource SectionHeaderText}" />
+                    <Border Style="{StaticResource DeckCard}">
+                        <StackPanel>
+                            <TextBlock x:Name="AnglesText" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                                       Foreground="{StaticResource TextPrimaryBrush}" LineHeight="17"
+                                       Text="L/R Elbow:    -- / --°&#x0a;L/R Shoulder: -- / --°&#x0a;L/R Knee:     -- / --°&#x0a;Neck Incl.:   --°" />
+                            <TextBlock x:Name="InferredBadge" Text="INFERRED JOINT FILTER: OK" FontFamily="{StaticResource MonoFont}"
+                                       FontSize="9.5" Foreground="{StaticResource StatusLockedBrush}" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="FACE 6-DOF &amp; ANIMATION UNITS" Style="{StaticResource SectionHeaderText}" />
+                    <Border Style="{StaticResource DeckCard}">
+                        <StackPanel>
+                            <TextBlock x:Name="FacePoseText" FontFamily="{StaticResource MonoFont}" FontSize="10"
+                                       Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,0,6"
+                                       Text="YAW: --°  PITCH: --°  ROLL: --°" />
+                            <TextBlock Text="Jaw Lower" FontSize="9" Foreground="{StaticResource TextMutedBrush}" />
+                            <ProgressBar x:Name="BarJaw" Minimum="0" Maximum="1" Height="6" Foreground="{StaticResource AccentCyanBrush}" Background="#1B2530" Margin="0,1,0,4" />
+                            <TextBlock Text="Brow Raiser" FontSize="9" Foreground="{StaticResource TextMutedBrush}" />
+                            <ProgressBar x:Name="BarBrowUp" Minimum="0" Maximum="1" Height="6" Foreground="{StaticResource AccentCyanBrush}" Background="#1B2530" Margin="0,1,0,4" />
+                            <TextBlock Text="Brow Lower" FontSize="9" Foreground="{StaticResource TextMutedBrush}" />
+                            <ProgressBar x:Name="BarBrowDn" Minimum="0" Maximum="1" Height="6" Foreground="{StaticResource AccentAmberBrush}" Background="#1B2530" Margin="0,1,0,4" />
+                            <TextBlock Text="Lip Stretcher" FontSize="9" Foreground="{StaticResource TextMutedBrush}" />
+                            <ProgressBar x:Name="BarLipStr" Minimum="0" Maximum="1" Height="6" Foreground="{StaticResource AccentCyanBrush}" Background="#1B2530" Margin="0,1,0,4" />
+                        </StackPanel>
+                    </Border>
+
+                    <Button x:Name="BtnRecordCsv" Content="● START CSV RECORDING" Style="{StaticResource CyanActionButton}" Click="BtnRecordCsv_Click" />
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+    </Grid>
+</UserControl>
