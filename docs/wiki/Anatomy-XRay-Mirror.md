@@ -1,5 +1,7 @@
 # Anatomy & X-Ray Mirror (Offline BodyParts3D Pack)
 
+![BodyParts3D X-Ray Mirror Split Registration Study](https://raw.githubusercontent.com/kirklasalle/Kinect-Omni-Suite/main/docs/assets/guide-xray-anatomy-pipeline.jpg)
+
 Workspace 2 ships a **100% offline scientific human skeleton**—zero CDN or browser runtime required inside WPF:
 
 - **Head & Hands (`Assets/Anatomy/xray_head_hands.bin`, `xray_meta.json`):** 23 meshes (`cranium`, hinged `jaw` + `jawPivot`, `cerebrum`, `hindbrain`, `muscles`, `eyes`, `skin`, and 16 hand bone meshes) + 26 callout labels extracted from [`Hashem-Al-Ghaili/xray-mirror`](https://github.com/Hashem-Al-Ghaili/xray-mirror) (MIT).

@@ -1,3 +1,5 @@
+![Kinect Omni-Suite — Open-Source Spatial Workbench](docs/assets/banner-option-b-workbench-humanity.jpg)
+
 # Kinect Omni-Suite
 
 **Turn a classic Kinect for Windows v1 into a dark-mode telemetry cockpit: live 3D BodyParts3D X-Ray Mirror, GPU 3D scanner, OBS depth-keyed green-screen, Blender mocap rig, and MCP-powered spatial eye for AI agents.**
@@ -27,7 +29,21 @@
 
 ---
 
+## Physical Setup Profiles
+
+![3 Physical Setup Profiles — Desk, Full-Room, and 3D Scan Orbit](docs/assets/guide-physical-profiles.jpg)
+
+---
+
+## BodyParts3D X-Ray Mirror & Real-Time Anatomy
+
+![BodyParts3D X-Ray Mirror Split Registration Study](docs/assets/guide-xray-anatomy-pipeline.jpg)
+
+---
+
 ## 4-Layer Architecture
+
+![Kinect Omni-Suite 4-Layer Architecture & MCP Ecosystem](docs/assets/dev-architecture-ecosystem.jpg)
 
 ```mermaid
 flowchart LR
@@ -79,6 +95,14 @@ dotnet build KinectOmniSuite.sln -c Debug -p:Platform=x64
 .\src\KinectOmniSuite\bin\x64\Debug\net481\KinectOmniSuite.exe
 ```
 No physical Kinect plugged in? It automatically boots into **30 Hz Demo Sim Mode** so you can test every single workspace immediately.
+
+---
+
+## Hardware Showcase & Roadmap
+
+![Kinect 360 (v1) & Xbox One (v2) Studio Blueprint](docs/assets/banner-option-a-studio-blueprint.jpg)
+
+> **Current release (`v0.8.0`):** Full native support for **Kinect for Windows v1** (SDK v1.8 — unlocks Near Mode `~0.4 m`, IR emitter toggle, and Pro Camera Settings) with graceful degradation for **Kinect for Xbox 360 (v1)**. **Kinect for Xbox One (v2)** integration is on the future multi-generation hardware roadmap.
 
 ---
 

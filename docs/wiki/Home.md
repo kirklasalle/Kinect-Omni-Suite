@@ -1,8 +1,12 @@
+![Kinect Omni-Suite — Open-Source Spatial Workbench](https://raw.githubusercontent.com/kirklasalle/Kinect-Omni-Suite/main/docs/assets/banner-option-b-workbench-humanity.jpg)
+
 # Kinect Omni-Suite Wiki
 
 Welcome to the **Kinect Omni-Suite** documentation hub!
 
 **Kinect Omni-Suite** turns a classic **Kinect for Windows v1** into a sleek, dark-mode engineering telemetry cockpit (`v0.8.0` — `.NET Framework 4.8.1 x64`) complete with a real scientific **BodyParts3D X-Ray Mirror**, GPU **Kinect Fusion 3D scanner**, depth-keyed **OBS green-screen**, **4-mic beamforming radar**, **Blender OSC mocap**, and a local **REST API + MCP Server** for AI agents.
+
+![3 Physical Setup Profiles — Desk, Full-Room, and 3D Scan Orbit](https://raw.githubusercontent.com/kirklasalle/Kinect-Omni-Suite/main/docs/assets/guide-physical-profiles.jpg)
 
 ## Pages
 - [[Architecture-4-Layers]] — `KinectCore`, Hardware Deck, WPF Workspaces, and Dual-Plane `KinectBridge` (4A/4B)

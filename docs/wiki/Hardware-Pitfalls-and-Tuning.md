@@ -1,5 +1,9 @@
 # Hardware Pitfalls & Tuning
 
+![Kinect 360 (v1) & Xbox One (v2) Studio Blueprint](https://raw.githubusercontent.com/kirklasalle/Kinect-Omni-Suite/main/docs/assets/banner-option-a-studio-blueprint.jpg)
+
+> *Note: `v0.8.0` targets **Kinect for Windows v1 / Xbox 360 (SDK v1.8)**. **Kinect for Xbox One (v2)** support is planned for the future multi-generation roadmap.*
+
 All 17 verified Kinect SDK v1.8 constraints are documented in `KINECT_MASTER_DESIGN_NOTES.md` §3. Highlights:
 
 - **Skeleton-Toggle Audio Reset Bug:** Toggling `SkeletonStream` resets `AudioStream` — `KinectCore` emits `AudioResetRequired` and auto-rearms.

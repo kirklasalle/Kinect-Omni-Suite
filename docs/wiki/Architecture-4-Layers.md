@@ -1,5 +1,7 @@
 # 4-Layer System Architecture
 
+![Kinect Omni-Suite 4-Layer Architecture & MCP Ecosystem](https://raw.githubusercontent.com/kirklasalle/Kinect-Omni-Suite/main/docs/assets/dev-architecture-ecosystem.jpg)
+
 Kinect Omni-Suite enforces strict decoupling: WPF UI code never touches `Microsoft.Kinect` directly.
 
 ## Layers
