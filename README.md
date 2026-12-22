@@ -4,7 +4,7 @@
 
 **Turn a classic Kinect for Windows v1 into a dark-mode telemetry cockpit: live 3D BodyParts3D X-Ray Mirror, GPU 3D scanner, OBS depth-keyed green-screen, Blender mocap rig, and MCP-powered spatial eye for AI agents.**
 
-![Version](https://img.shields.io/badge/version-v1.1.0%20Hollywood%20Voice-00E5FF?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v1.2.0%20Super--Res%20Studio-00E5FF?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/.NET%20Framework-4.8.1%20x64-512BD4?style=for-the-badge&logo=dotnet)
 ![SDK](https://img.shields.io/badge/Kinect%20SDK-v1.8%20%2B%20Toolkit-0078D4?style=for-the-badge)
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20stdio-FFB300?style=for-the-badge)
@@ -25,7 +25,8 @@
 | **5. Audio** | **4-Mic Radar & Hollywood Voice Stack** | Polar beamforming radar (`-50°` to `+50°`), waveform/RMS + VAD scope, **Hollywood Voice Stack Studio** (**Local Speed King DEFAULT**: NVIDIA Parakeet TDT 0.6B v3 ONNX ASR + Kokoro-82M ONNX TTS; hot-swappable with Chatterbox Turbo, ElevenLabs/Cartesia Cloud Cinema, and Gemini Live API), local **Ollama (`llama3.2:3b`)** conversation, direct Kinect voice commands, and graceful SAPI fallback. |
 | **6. Touch** | **Touchless & Adaptive UI Lab** | Hysteresis-smoothed *Far / Mid / Near* distance zones morphing UI scale dynamically, `InteractionStream` air-grip cursor, 2-point calibration, and **Voice-Only Sunlight Washout Fallback**. |
 | **7. Apps** | **Applied Modes *(All 5 Live!)*** | **Idea C** Desk Companion (`TooNear` guard + sit/stand auto-tilt), **Idea D** Workshop Display (timers, checklist, sunlight voice fallback), **Idea E** Night-Vision Spatial Sentry (58.5° FOV radar, pet filter, audio corroboration), **Idea F1** Rehab/Fitness Kinetics (`Inferred`-skip + non-medical disclaimer), and **Idea F2** 6-user `PlayerIndex` Interactive Art (`/kinect/art/note` OSC). |
-| **8. Bridge** | **Universal Hub & MCP Agent Server** | Tray-capable dual-plane server: **Layer 4A** (WebSocket telemetry, `16 kHz` PCM, OBS Browser Source, fused OSC/UDP incl. `/kinect/art/note`) + **Layer 4B** (REST/OpenAPI `/api/v1/...` incl. `/api/v1/voice/*` & `/api/v1/speech/ingest`, **11 MCP tools** incl. `kinect_sentry_control` & `kinect_speak` + `stdio` shim), 4 opt-in privacy switches, Bearer token, amber `AGENT ACTIVE` badge & audit log. |
+| **8. Bridge** | **Universal Hub & MCP Agent Server** | Tray-capable dual-plane server: **Layer 4A** (WebSocket telemetry, `16 kHz` PCM, OBS Browser Source, `?upscale=720p\|1080p\|2k`, fused OSC/UDP incl. `/kinect/art/note`) + **Layer 4B** (REST/OpenAPI `/api/v1/...` incl. `/api/v1/voice/*` & `/api/v1/upscale/*`, **12 MCP tools** incl. `kinect_sentry_control`, `kinect_speak`, `kinect_upscale_video` + `stdio` shim), 4 opt-in privacy switches, Bearer token, amber `AGENT ACTIVE` badge & audit log. |
+| **9. Upscale** | **Super-Resolution & Mastering Studio** | Scales Kinect v1 `640×480@30` → **720p, 1080p, and 2K (1440p)** across **all frame types** (RGB, PNG seq, Active IR, edge-preserving Depth, RGBA Matte, Paired RGB+Depth) & **all 3 framing modes** (`Preserve 4:3`, `16:9 Smart-Crop`, `16:9 Pillarbox`). **Tier 1** real-time RCAS, **Tier 2** fast DirectML neural (`realesr-general-x4v3`), **Tier 3** DIS Optical-Flow multi-frame temporal fusion + tiled FP16 Real-ESRGAN (drop in any SPAN/HAT/SwinIR `.onnx`). Built-in 30 FPS PNG recorder! |
 
 ---
 
@@ -64,6 +65,7 @@ flowchart LR
 | **Zero-Plugin OBS Browser Source** | [`companions/obs-overlay/matte.html`](companions/obs-overlay/matte.html) | `http://127.0.0.1:8181/obs/matte?stream=matte` |
 | **Python AI Agent & Option 3 Voice Worker** | [`companions/python-ai-agent/`](companions/python-ai-agent/) | `ws://.../ws/telemetry` + `ws://.../ws/audio-pcm` |
 | **Hollywood Voice Stack Daemon (Parakeet + Kokoro-82M)** | [`companions/hollywood-voice/`](companions/hollywood-voice/) | `http://127.0.0.1:8182` (`/health`, `/v1/speak`, `/v1/config`, `/v1/transcribe_wav`) |
+| **Super-Resolution & Mastering Studio (DirectML GPU)** | [`companions/super-resolution/`](companions/super-resolution/) | `http://127.0.0.1:8183` (`/health`, `/v1/jobs`, `/v1/upscale_frame`) + `cli.py` |
 | **Blender OSC / UDP Mocap Receiver** | [`companions/blender-mocap/kinect_osc_receiver.py`](companions/blender-mocap/kinect_osc_receiver.py) | UDP port `9000` (Skeleton + Face 6-DOF/AUs + Hands) |
 | **MCP `stdio` Shim (Zero Deps)** | [`companions/mcp-stdio-shim/kinect_mcp_stdio.py`](companions/mcp-stdio-shim/kinect_mcp_stdio.py) | `stdio` JSON-RPC 2.0 → `http://127.0.0.1:8181/mcp` |
 
@@ -103,7 +105,7 @@ No physical Kinect plugged in? It automatically boots into **30 Hz Demo Sim Mode
 
 ![Kinect 360 (v1) & Xbox One (v2) Studio Blueprint](docs/assets/banner-option-a-studio-blueprint.jpg)
 
-> **Current release (`v1.1.0`):** All 8 workspaces live + **Hollywood Voice Stack** (**Local Speed King DEFAULT**: Parakeet TDT 0.6B v3 + Kokoro-82M ONNX, 4 hot-swappable tiers, local Ollama chat, 11 MCP tools) for **Kinect for Windows v1** (SDK v1.8) with graceful degradation for **Kinect for Xbox 360 (v1)**.
+> **Current release (`v1.2.0`):** **All 9 workspaces live** — **Hollywood Voice Stack** (**Local Speed King DEFAULT**) + **World-Class Super-Resolution & Mastering Studio** (640×480 → 720p/1080p/2K, DirectML GPU, DIS Optical-Flow temporal fusion, 12 MCP tools) for **Kinect for Windows v1** (SDK v1.8) with graceful degradation for **Kinect for Xbox 360 (v1)**.
 
 ### Phase 5 (`v2.0.0`) — Multi-Generation Hardware Roadmap
 | Generation / Backend | Depth & RGB | Bodies / Face | Key Architectural Note |

@@ -11,9 +11,10 @@
 
 ## Layer 4B — REST & MCP (`POST /mcp`)
 - OpenAPI spec: `GET /api/v1/openapi.json`
+- Upscale REST: `GET /api/v1/upscale/status`, `POST /api/v1/upscale/start`, `POST /api/v1/upscale/cancel`, real-time `GET /stream/frame.png?upscale=720p|1080p|2k`
 - Voice REST: `GET /api/v1/voice/status`, `POST /api/v1/voice/config`, `POST /api/v1/voice/speak`, `POST /api/v1/speech/ingest`
 - Sentry REST: `GET /api/v1/sentry`, `POST /api/v1/sentry` (`arm` | `disarm` | `status` | `list_events`)
-- 11 MCP tools: `kinect_get_status`, `kinect_get_spatial_summary`, `kinect_measure_point`, `kinect_get_stream_endpoints`, `kinect_capture_frame`, `kinect_get_recent_speech`, `kinect_set_profile`, `kinect_set_tilt`, `kinect_fusion_control`, `kinect_sentry_control`, **`kinect_speak`**
+- 12 MCP tools: `kinect_get_status`, `kinect_get_spatial_summary`, `kinect_measure_point`, `kinect_get_stream_endpoints`, `kinect_capture_frame`, `kinect_get_recent_speech`, `kinect_set_profile`, `kinect_set_tilt`, `kinect_fusion_control`, `kinect_sentry_control`, `kinect_speak`, **`kinect_upscale_video`**
 - 4 MCP resources: `kinect://status`, `kinect://telemetry/latest`, `kinect://events/recent`, `kinect://exports/meshes`
 
 ## 4 Privacy & Hardware Safety Guardrails

@@ -8,7 +8,7 @@ using KinectCore.Models;
 namespace KinectBridge.Services
 {
     /// <summary>
-    /// JSON-RPC 2.0 handler implementing MCP Streamable HTTP (POST /mcp) with 11 discrete tools,
+    /// JSON-RPC 2.0 handler implementing MCP Streamable HTTP (POST /mcp) with 12 discrete tools,
     /// 4 read-only resources, and strict enforcement of all 4 cockpit privacy guardrails.
     /// Golden Rule: never streams 30 FPS frames or continuous PCM through MCP JSON-RPC.
     /// </summary>
@@ -66,7 +66,7 @@ namespace KinectBridge.Services
                         { "serverInfo", new Dictionary<string, object>
                             {
                                 { "name", "kinect-omni-suite" },
-                                { "version", "1.1.0" }
+                                { "version", "1.2.0" }
                             }
                         }
                     });
@@ -181,6 +181,15 @@ namespace KinectBridge.Services
                     object speakRes = this.server.ExecuteVoiceSpeak(speakText, speakVoice);
                     this.server.RecordAudit(caller, "MCP", name, true, "Spoke " + speakText.Length + " chars");
                     return this.ToolTextResult(id, speakRes);
+
+                case "kinect_upscale_video":
+                    string upAct = GetString(args, "action", "status").ToLowerInvariant();
+                    bool upNeedsHw = upAct == "start" || upAct == "cancel";
+                    if (upNeedsHw && !cfg.AllowHardwareControl) return this.DenyTool(id, caller, name, "Hardware control scope is OFF in Bridge & Agent Hub.");
+                    if (!upNeedsHw && !cfg.AllowTelemetryRead) return this.DenyTool(id, caller, name, "Telemetry read scope disabled in cockpit.");
+                    object upRes = this.server.ExecuteUpscaleAction(upAct, args);
+                    this.server.RecordAudit(caller, "MCP", name, true, "Upscale " + upAct);
+                    return this.ToolTextResult(id, upRes);
 
                 default:
                     return this.ToolErrorResult(id, "Unknown tool: " + name);
@@ -305,7 +314,8 @@ namespace KinectBridge.Services
                 ToolDef("kinect_set_tilt", "Queues motorized tilt (-27 to +27 deg) via 1350ms rate-limited motor worker. Requires Hardware Control scope.", new { angle_deg = new { type = "integer" } }),
                 ToolDef("kinect_fusion_control", "Controls Kinect Fusion 3D scan (start, pause, reset, export_mesh) with format ply|obj|stl. Requires Hardware Control scope.", new { action = new { type = "string" }, format = new { type = "string" } }),
                 ToolDef("kinect_sentry_control", "Controls or queries Night-Vision Spatial Sentry (status, list_events require Telemetry; arm, disarm require Hardware Control).", new { action = new { type = "string", @enum = new[] { "arm", "disarm", "status", "list_events" } } }),
-                ToolDef("kinect_speak", "Speaks text through the active Hollywood Voice Stack tier (default Local Speed King Kokoro-82M, graceful SAPI fallback). Requires Audio scope.", new { text = new { type = "string" }, voice = new { type = "string" } })
+                ToolDef("kinect_speak", "Speaks text through the active Hollywood Voice Stack tier (default Local Speed King Kokoro-82M, graceful SAPI fallback). Requires Audio scope.", new { text = new { type = "string" }, voice = new { type = "string" } }),
+                ToolDef("kinect_upscale_video", "Controls or queries the Super-Resolution & Mastering Studio (status requires Telemetry; start/cancel require Hardware Control).", new { action = new { type = "string", @enum = new[] { "status", "start", "cancel" } }, input_path = new { type = "string" }, resolution = new { type = "string", @enum = new[] { "720p", "1080p", "2k" } }, framing = new { type = "string", @enum = new[] { "4x3", "16x9_crop", "16x9_pillarbox" } }, frame_kind = new { type = "string" }, tier = new { type = "string", @enum = new[] { "realtime", "fast_neural", "world_class" } } })
             };
         }
 

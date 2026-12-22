@@ -355,13 +355,62 @@ namespace KinectBridge.Services
             return new { ok = true, queued = true, tier = cfg.ActiveTier.ToString(), voice = cfg.KokoroVoiceId };
         }
 
+        public object ExecuteUpscaleAction(string action, Dictionary<string, object> args = null)
+        {
+            string norm = (action ?? "status").ToLowerInvariant();
+            if (norm == "cancel")
+            {
+                var _ = this.engine.SuperRes.CancelCurrentJobAsync();
+                return new { ok = true, action = "cancel_requested" };
+            }
+            if (norm == "start")
+            {
+                string inputPath = args != null && args.ContainsKey("input_path") ? Convert.ToString(args["input_path"]) : string.Empty;
+                string resStr = args != null && args.ContainsKey("resolution") ? Convert.ToString(args["resolution"]).ToLowerInvariant() : "1080p";
+                string frameStr = args != null && args.ContainsKey("framing") ? Convert.ToString(args["framing"]).ToLowerInvariant() : "16x9_crop";
+                string tierStr = args != null && args.ContainsKey("tier") ? Convert.ToString(args["tier"]).ToLowerInvariant() : "world_class";
+                string kindStr = args != null && args.ContainsKey("frame_kind") ? Convert.ToString(args["frame_kind"]) : "RgbVideo";
+
+                var res = resStr.Contains("720") ? UpscaleTargetResolution.Hd720p
+                    : (resStr.Contains("2k") || resStr.Contains("1440")) ? UpscaleTargetResolution.Qhd2K1440p
+                    : UpscaleTargetResolution.Fhd1080p;
+                var framing = frameStr.Contains("4x3") ? UpscaleFramingMode.Preserve4x3
+                    : frameStr.Contains("pillar") ? UpscaleFramingMode.Pillarbox16x9
+                    : UpscaleFramingMode.SmartCrop16x9;
+                var tier = tierStr.Contains("real") ? UpscaleQualityTier.Tier1_RealtimeShaderRcas
+                    : tierStr.Contains("fast") ? UpscaleQualityTier.Tier2_FastNeuralDirectMl
+                    : UpscaleQualityTier.Tier3_WorldClassTemporalMaster;
+                UpscaleFrameKind kind;
+                if (!Enum.TryParse(kindStr, true, out kind)) kind = UpscaleFrameKind.RgbVideo;
+
+                var req = new UpscaleJobRequest
+                {
+                    InputPath = inputPath,
+                    TargetResolution = res,
+                    FramingMode = framing,
+                    FrameKind = kind,
+                    QualityTier = tier
+                };
+                var _ = this.engine.SuperRes.StartJobAsync(req);
+                return new { ok = true, queued = true, resolution = res.ToString(), framing = framing.ToString(), tier = tier.ToString() };
+            }
+
+            return new
+            {
+                ok = true,
+                daemon = this.engine.SuperRes.GetDaemonStatus(),
+                job = this.engine.SuperRes.GetJobStatus(),
+                recorder = this.engine.SuperRes.GetRecordingStatus()
+            };
+        }
+
         public string CaptureStreamPngBase64(string stream, out string error)
         {
             byte[] png = this.EncodeStreamPngBytes(stream, out error);
             return png != null ? Convert.ToBase64String(png) : null;
         }
 
-        private byte[] EncodeStreamPngBytes(string stream, out string error)
+        private byte[] EncodeStreamPngBytes(string stream, out string error, string upscalePreset = null)
         {
             error = null;
             int w = 0, h = 0;
@@ -394,6 +443,19 @@ namespace KinectBridge.Services
             {
                 error = "No active frame for stream: " + s;
                 return null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(upscalePreset))
+            {
+                string up = upscalePreset.ToLowerInvariant();
+                UpscaleTargetResolution res = up.Contains("720") ? UpscaleTargetResolution.Hd720p
+                    : (up.Contains("2k") || up.Contains("1440")) ? UpscaleTargetResolution.Qhd2K1440p
+                    : UpscaleTargetResolution.Fhd1080p;
+                int dstW, dstH;
+                UpscaleGeometry.ComputeOutputDimensions(res, UpscaleFramingMode.Preserve4x3, out dstW, out dstH);
+                bgra = SuperResolutionService.UpscaleBgra32Realtime(bgra, w, h, dstW, dstH, UpscaleFramingMode.Preserve4x3, 0.35);
+                w = dstW;
+                h = dstH;
             }
 
             var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, bgra, w * 4);
@@ -525,11 +587,12 @@ namespace KinectBridge.Services
                     return;
                 }
 
-                // On-demand PNG frame stream (for dashboard & OBS Browser Source)
+                // On-demand PNG frame stream (for dashboard & OBS Browser Source; supports ?upscale=720p|1080p|2k)
                 if (path == "/stream/frame.png")
                 {
                     string stream = req.QueryString["source"] ?? "rgb";
-                    byte[] png = this.EncodeStreamPngBytes(stream, out string err);
+                    string upscale = req.QueryString["upscale"];
+                    byte[] png = this.EncodeStreamPngBytes(stream, out string err, upscale);
                     if (png == null)
                     {
                         await WriteJsonAsync(res, 404, this.json.Serialize(new { error = err }));
@@ -736,6 +799,29 @@ namespace KinectBridge.Services
                     }
                 }
 
+                if (path == "/api/v1/upscale/status" && req.HttpMethod == "GET")
+                {
+                    if (!this.Config.AllowTelemetryRead) { this.RecordAudit(caller, "REST", path, false, "Telemetry scope OFF"); await WriteJsonAsync(res, 403, "{\"error\":\"Permission denied\"}"); return; }
+                    await WriteJsonAsync(res, 200, this.json.Serialize(this.ExecuteUpscaleAction("status")));
+                    return;
+                }
+                if (path == "/api/v1/upscale/start" && req.HttpMethod == "POST")
+                {
+                    if (!this.Config.AllowHardwareControl) { this.RecordAudit(caller, "REST", path, false, "Hardware scope OFF"); await WriteJsonAsync(res, 403, "{\"error\":\"Hardware control scope disabled\"}"); return; }
+                    string body = new StreamReader(req.InputStream, Encoding.UTF8).ReadToEnd();
+                    var d = this.json.Deserialize<Dictionary<string, object>>(body);
+                    this.RecordAudit(caller, "REST", path, true, "Upscale start");
+                    await WriteJsonAsync(res, 200, this.json.Serialize(this.ExecuteUpscaleAction("start", d)));
+                    return;
+                }
+                if (path == "/api/v1/upscale/cancel" && req.HttpMethod == "POST")
+                {
+                    if (!this.Config.AllowHardwareControl) { this.RecordAudit(caller, "REST", path, false, "Hardware scope OFF"); await WriteJsonAsync(res, 403, "{\"error\":\"Hardware control scope disabled\"}"); return; }
+                    this.RecordAudit(caller, "REST", path, true, "Upscale cancel");
+                    await WriteJsonAsync(res, 200, this.json.Serialize(this.ExecuteUpscaleAction("cancel")));
+                    return;
+                }
+
                 await WriteJsonAsync(res, 404, this.json.Serialize(new { error = "Not found", path = path }));
             }
             catch (Exception ex)
@@ -821,7 +907,7 @@ namespace KinectBridge.Services
 
         private static string BuildOpenApiJson(int port)
         {
-            return @"{""openapi"":""3.0.3"",""info"":{""title"":""Kinect Omni-Suite REST API"",""version"":""1.1.0""},""servers"":[{""url"":""http://127.0.0.1:" + port + @"""}],""paths"":{""/api/v1/status"":{""get"":{""summary"":""Sensor & bridge status""}},""/api/v1/spatial-summary"":{""get"":{""summary"":""Latest 3D skeleton, face, joint angles, audio bearing & appliedModes""}},""/api/v1/measure"":{""get"":{""summary"":""Measure 3D camera coordinates at depth pixel (x,y)""}},""/api/v1/capture"":{""get"":{""summary"":""Capture PNG frame (rgb|depth|ir|matte)""}},""/api/v1/speech/recent"":{""get"":{""summary"":""Recent speech transcripts""}},""/api/v1/speech/ingest"":{""post"":{""summary"":""Ingest transcript from local Parakeet TDT voice daemon""}},""/api/v1/voice/status"":{""get"":{""summary"":""Hollywood Voice Stack status""}},""/api/v1/voice/config"":{""post"":{""summary"":""Hot-swap Hollywood Voice tier, voice, speed & Ollama""}},""/api/v1/voice/speak"":{""post"":{""summary"":""Synthesize & speak text via active voice tier""}},""/api/v1/exports"":{""get"":{""summary"":""List saved 3D meshes""}},""/api/v1/profile"":{""post"":{""summary"":""Switch profile (desk|full_room|handheld_scan)""}},""/api/v1/tilt"":{""post"":{""summary"":""Request rate-limited tilt (-27..+27 deg)""}},""/api/v1/sentry"":{""get"":{""summary"":""Spatial sentry status""},""post"":{""summary"":""Arm or disarm spatial sentry""}},""/mcp"":{""post"":{""summary"":""MCP Streamable HTTP JSON-RPC 2.0 endpoint (11 tools)""}}}}";
+            return @"{""openapi"":""3.0.3"",""info"":{""title"":""Kinect Omni-Suite REST API"",""version"":""1.2.0""},""servers"":[{""url"":""http://127.0.0.1:" + port + @"""}],""paths"":{""/api/v1/status"":{""get"":{""summary"":""Sensor & bridge status""}},""/api/v1/spatial-summary"":{""get"":{""summary"":""Latest 3D skeleton, face, joint angles, audio bearing & appliedModes""}},""/api/v1/measure"":{""get"":{""summary"":""Measure 3D camera coordinates at depth pixel (x,y)""}},""/api/v1/capture"":{""get"":{""summary"":""Capture PNG frame (rgb|depth|ir|matte)""}},""/api/v1/speech/recent"":{""get"":{""summary"":""Recent speech transcripts""}},""/api/v1/speech/ingest"":{""post"":{""summary"":""Ingest transcript from local Parakeet TDT voice daemon""}},""/api/v1/voice/status"":{""get"":{""summary"":""Hollywood Voice Stack status""}},""/api/v1/voice/config"":{""post"":{""summary"":""Hot-swap Hollywood Voice tier, voice, speed & Ollama""}},""/api/v1/voice/speak"":{""post"":{""summary"":""Synthesize & speak text via active voice tier""}},""/api/v1/upscale/status"":{""get"":{""summary"":""Super-Resolution daemon & job status""}},""/api/v1/upscale/start"":{""post"":{""summary"":""Start 720p/1080p/2K mastering job""}},""/api/v1/upscale/cancel"":{""post"":{""summary"":""Cancel active mastering job""}},""/api/v1/exports"":{""get"":{""summary"":""List saved 3D meshes""}},""/api/v1/profile"":{""post"":{""summary"":""Switch profile (desk|full_room|handheld_scan)""}},""/api/v1/tilt"":{""post"":{""summary"":""Request rate-limited tilt (-27..+27 deg)""}},""/api/v1/sentry"":{""get"":{""summary"":""Spatial sentry status""},""post"":{""summary"":""Arm or disarm spatial sentry""}},""/mcp"":{""post"":{""summary"":""MCP Streamable HTTP JSON-RPC 2.0 endpoint (12 tools)""}}}}";
         }
 
         private void EmitStatus()

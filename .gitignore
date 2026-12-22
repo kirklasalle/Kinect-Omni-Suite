@@ -22,8 +22,11 @@ Thumbs.db
 .DS_Store
 *.log
 
-# Hollywood Voice local venv & downloaded ONNX models
+# Hollywood Voice & Super-Resolution local venvs & downloaded ONNX models
 companions/hollywood-voice/.venv/
 companions/hollywood-voice/models/
+companions/super-resolution/.venv/
+companions/super-resolution/models/
+Recordings/
 __pycache__/
 *.pyc

@@ -1,4 +1,4 @@
-﻿# Kinect Omni-Suite — Hollywood Voice Stack Installer (Local Speed King Default)
+# Kinect Omni-Suite — Hollywood Voice Stack Installer (Local Speed King Default)
 # Creates Python 3.12 .venv via uv, installs ONNX audio deps, and downloads:
 #   - Kokoro-82M v1.0 ONNX + voices-v1.0.bin (~350 MB)
 #   - NVIDIA Parakeet TDT 0.6B v3 int8 ONNX (~640 MB)

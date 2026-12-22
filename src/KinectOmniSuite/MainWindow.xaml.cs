@@ -23,7 +23,7 @@ namespace KinectOmniSuite
             this.trayIcon = new NotifyIcon
             {
                 Icon = SystemIcons.Application,
-                Text = "Kinect Omni-Suite (v1.1)",
+                Text = "Kinect Omni-Suite (v1.2)",
                 Visible = false
             };
             var menu = new ContextMenuStrip();
@@ -69,6 +69,7 @@ namespace KinectOmniSuite
             this.TouchView.Visibility = idx == 6 ? Visibility.Visible : Visibility.Collapsed;
             this.AppliedModesView.Visibility = idx == 7 ? Visibility.Visible : Visibility.Collapsed;
             this.BridgeView.Visibility = idx == 8 ? Visibility.Visible : Visibility.Collapsed;
+            this.UpscaleView.Visibility = idx == 9 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void Window_Closing(object sender, CancelEventArgs e)

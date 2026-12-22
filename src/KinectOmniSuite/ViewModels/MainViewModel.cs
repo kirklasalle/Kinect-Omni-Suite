@@ -132,8 +132,24 @@ namespace KinectOmniSuite.ViewModels
         private string rulerCoordText = "X: --  Y: --  Z: -- m";
         private string rulerPlayerText = "NONE";
         private string rulerStatusText = "HOVER DEPTH VIEW";
-        private string latestLogText = "[READY] Kinect Omni-Suite v1.1 initialized.";
+        private string latestLogText = "[READY] Kinect Omni-Suite v1.2 initialized.";
         private bool audioResetFlash;
+
+        // Super-Resolution & Mastering Studio (v1.2)
+        private SuperResolutionDaemonStatus upscaleDaemonStatus = new SuperResolutionDaemonStatus();
+        private UpscaleJobStatus upscaleJobStatus = new UpscaleJobStatus();
+        private FrameRecordingStatus recorderStatus = new FrameRecordingStatus();
+        private string upscaleInputPath = string.Empty;
+        private UpscaleTargetResolution selectedUpscaleResolution = UpscaleTargetResolution.Fhd1080p;
+        private UpscaleFramingMode selectedUpscaleFraming = UpscaleFramingMode.SmartCrop16x9;
+        private UpscaleFrameKind selectedUpscaleFrameKind = UpscaleFrameKind.RgbVideo;
+        private UpscaleQualityTier selectedUpscaleTier = UpscaleQualityTier.Tier3_WorldClassTemporalMaster;
+        private string selectedUpscaleModel = "RealESRGANx4_fp16.onnx";
+        private bool upscaleTemporalEnabled = true;
+        private double upscaleTemporalBlend = 0.35;
+        private double upscaleRcasSharpness = 0.35;
+        private int selectedUpscaleTileSize = 384;
+        private System.Diagnostics.Process upscaleDaemonProcess;
 
         // Hollywood Voice Stack (v1.1)
         private HollywoodVoiceStatus voiceStatus = new HollywoodVoiceStatus();
@@ -194,6 +210,9 @@ namespace KinectOmniSuite.ViewModels
             this.engine.AudioSpeech.VoiceEngine.StatusChanged += this.OnVoiceStatusChanged;
             this.engine.AudioSpeech.VoiceEngine.CockpitCommandMatched += (s, m) =>
                 this.uiDispatcher.BeginInvoke((Action)(() => this.ExecuteVoiceCommandKey(m.CommandKey)));
+            this.engine.SuperRes.DaemonStatusChanged += (s, d) => this.uiDispatcher.BeginInvoke((Action)(() => this.ApplyUpscaleDaemonStatus(d)));
+            this.engine.SuperRes.JobStatusChanged += (s, j) => this.uiDispatcher.BeginInvoke((Action)(() => this.ApplyUpscaleJobStatus(j)));
+            this.engine.SuperRes.RecordingStatusChanged += (s, r) => this.uiDispatcher.BeginInvoke((Action)(() => this.ApplyRecorderStatus(r)));
             this.engine.AdaptiveInteraction.TelemetryUpdated += this.OnInteractionTelemetryUpdated;
             this.engine.Fusion.PreviewFrameReady += this.OnFusionPreviewReady;
             this.engine.Fusion.TelemetryUpdated += this.OnFusionTelemetryUpdated;
@@ -309,6 +328,54 @@ namespace KinectOmniSuite.ViewModels
                 var _ = this.engine.Voice.ProcessUtteranceAsync(prompt, () => ctx);
             });
 
+            this.LaunchUpscaleDaemonCommand = new RelayCommand(this.LaunchUpscaleDaemon);
+            this.CheckUpscaleHealthCommand = new RelayCommand(() => { var _ = this.engine.SuperRes.CheckDaemonHealthAsync(); });
+            this.ToggleFrameRecordingCommand = new RelayCommand(() =>
+            {
+                if (this.engine.SuperRes.IsRecording)
+                {
+                    var st = this.engine.SuperRes.StopRecording();
+                    if (!string.IsNullOrEmpty(st.OutputFolder)) this.UpscaleInputPath = st.OutputFolder;
+                }
+                else
+                {
+                    this.engine.SuperRes.StartRecording(this.recordingsDirectory, this.selectedUpscaleFrameKind);
+                }
+            });
+            this.UseLatestRecordingCommand = new RelayCommand(() =>
+            {
+                var rs = this.engine.SuperRes.GetRecordingStatus();
+                if (!string.IsNullOrEmpty(rs.OutputFolder)) this.UpscaleInputPath = rs.OutputFolder;
+            });
+            this.StartUpscaleJobCommand = new RelayCommand(() =>
+            {
+                var req = new UpscaleJobRequest
+                {
+                    InputPath = this.upscaleInputPath,
+                    TargetResolution = this.selectedUpscaleResolution,
+                    FramingMode = this.selectedUpscaleFraming,
+                    FrameKind = this.selectedUpscaleFrameKind,
+                    QualityTier = this.selectedUpscaleTier,
+                    ModelName = this.selectedUpscaleModel,
+                    EnableTemporalOpticalFlow = this.upscaleTemporalEnabled,
+                    TemporalBlendStrength = this.upscaleTemporalBlend,
+                    RcasSharpness = this.upscaleRcasSharpness,
+                    TileSize = this.selectedUpscaleTileSize
+                };
+                var _ = this.engine.SuperRes.StartJobAsync(req);
+            });
+            this.CancelUpscaleJobCommand = new RelayCommand(() => { var _ = this.engine.SuperRes.CancelCurrentJobAsync(); });
+            this.OpenUpscaleOutputCommand = new RelayCommand(() =>
+            {
+                string p = this.upscaleJobStatus.OutputPath;
+                string dir = !string.IsNullOrEmpty(p) ? (Directory.Exists(p) ? p : Path.GetDirectoryName(p)) : this.recordingsDirectory;
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                {
+                    try { System.Diagnostics.Process.Start("explorer.exe", dir); } catch { }
+                }
+            });
+            this.UpscaleAvailableModels = new ObservableCollection<string> { "RealESRGANx4_fp16.onnx", "realesr-general-x4v3.onnx" };
+
             this.ApplyCapabilities(this.engine.Capabilities);
             this.engine.Start(autoFallbackToDemo: true);
             this.isDemoMode = this.engine.IsDemoMode;
@@ -327,6 +394,12 @@ namespace KinectOmniSuite.ViewModels
         public Array HollywoodVoiceTiers { get; } = Enum.GetValues(typeof(HollywoodVoiceTier));
         public Array CloudVoiceProviders { get; } = Enum.GetValues(typeof(CloudVoiceProvider));
         public string[] KokoroVoicePresets { get; } = HollywoodVoiceEngine.KokoroVoicePresets;
+        public Array UpscaleResolutions { get; } = Enum.GetValues(typeof(UpscaleTargetResolution));
+        public Array UpscaleFramings { get; } = Enum.GetValues(typeof(UpscaleFramingMode));
+        public Array UpscaleFrameKinds { get; } = Enum.GetValues(typeof(UpscaleFrameKind));
+        public Array UpscaleQualityTiers { get; } = Enum.GetValues(typeof(UpscaleQualityTier));
+        public int[] UpscaleTileSizes { get; } = { 256, 384, 512 };
+        public ObservableCollection<string> UpscaleAvailableModels { get; }
 
         public Array ColorModes { get; } = Enum.GetValues(typeof(ColorVisualMode));
         public Array DepthResolutions { get; } = Enum.GetValues(typeof(DepthResolutionMode));
@@ -366,6 +439,38 @@ namespace KinectOmniSuite.ViewModels
         public ICommand CheckVoiceHealthCommand { get; }
         public ICommand VoiceSpeakTestCommand { get; }
         public ICommand VoiceAskAiCommand { get; }
+        public ICommand LaunchUpscaleDaemonCommand { get; }
+        public ICommand CheckUpscaleHealthCommand { get; }
+        public ICommand ToggleFrameRecordingCommand { get; }
+        public ICommand UseLatestRecordingCommand { get; }
+        public ICommand StartUpscaleJobCommand { get; }
+        public ICommand CancelUpscaleJobCommand { get; }
+        public ICommand OpenUpscaleOutputCommand { get; }
+
+        // Super-Resolution & Mastering Studio Properties (v1.2)
+        public bool UpscaleDaemonConnected => this.upscaleDaemonStatus.DaemonConnected;
+        public string UpscaleDaemonBadge => this.upscaleDaemonStatus.DaemonConnected ? ("GPU: " + this.upscaleDaemonStatus.ActiveProvider) : "SCALER DAEMON: STANDBY";
+        public string RecorderStatusText => this.recorderStatus.StatusMessage;
+        public string RecorderToggleText => this.recorderStatus.IsRecording ? "STOP RECORDING" : "RECORD FRAMES";
+        public string UpscaleInputPath { get { return this.upscaleInputPath; } set { this.upscaleInputPath = value; this.OnPropertyChanged(); } }
+        public UpscaleTargetResolution SelectedUpscaleResolution { get { return this.selectedUpscaleResolution; } set { this.selectedUpscaleResolution = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.UpscaleOutputDimensionsLabel)); } }
+        public UpscaleFramingMode SelectedUpscaleFraming { get { return this.selectedUpscaleFraming; } set { this.selectedUpscaleFraming = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.UpscaleOutputDimensionsLabel)); } }
+        public UpscaleFrameKind SelectedUpscaleFrameKind { get { return this.selectedUpscaleFrameKind; } set { this.selectedUpscaleFrameKind = value; this.OnPropertyChanged(); } }
+        public UpscaleQualityTier SelectedUpscaleTier { get { return this.selectedUpscaleTier; } set { this.selectedUpscaleTier = value; this.OnPropertyChanged(); } }
+        public string SelectedUpscaleModel { get { return this.selectedUpscaleModel; } set { this.selectedUpscaleModel = value; this.OnPropertyChanged(); } }
+        public bool UpscaleTemporalEnabled { get { return this.upscaleTemporalEnabled; } set { this.upscaleTemporalEnabled = value; this.OnPropertyChanged(); } }
+        public double UpscaleTemporalBlend { get { return this.upscaleTemporalBlend; } set { this.upscaleTemporalBlend = value; this.OnPropertyChanged(); } }
+        public double UpscaleRcasSharpness { get { return this.upscaleRcasSharpness; } set { this.upscaleRcasSharpness = value; this.OnPropertyChanged(); } }
+        public int SelectedUpscaleTileSize { get { return this.selectedUpscaleTileSize; } set { this.selectedUpscaleTileSize = value; this.OnPropertyChanged(); } }
+        public string UpscaleOutputDimensionsLabel => UpscaleGeometry.FormatDimensions(this.selectedUpscaleResolution, this.selectedUpscaleFraming);
+        public string UpscaleJobStateBadge => this.upscaleJobStatus.State.ToUpperInvariant();
+        public double UpscaleJobProgress => this.upscaleJobStatus.ProgressPercent;
+        public string UpscaleJobMessage => this.upscaleJobStatus.Message;
+        public string UpscaleJobFramesLabel => string.Format("{0} / {1}", this.upscaleJobStatus.CurrentFrame, this.upscaleJobStatus.TotalFrames);
+        public string UpscaleJobFpsLabel => string.Format("{0:0.00} fps", this.upscaleJobStatus.FramesPerSecond);
+        public string UpscaleJobEtaLabel => string.Format("{0:0.0} s", this.upscaleJobStatus.EtaSeconds);
+        public string UpscaleBackendLabel => string.IsNullOrEmpty(this.upscaleJobStatus.BackendUsed) ? "Backend: awaiting job" : "Backend: " + this.upscaleJobStatus.BackendUsed;
+        public string UpscaleOutputPathLabel => string.IsNullOrEmpty(this.upscaleJobStatus.OutputPath) ? string.Empty : "Output: " + this.upscaleJobStatus.OutputPath;
 
         // Hollywood Voice Stack Properties (v1.1)
         public bool VoiceDaemonConnected => this.voiceStatus.DaemonConnected;
@@ -1076,6 +1181,80 @@ namespace KinectOmniSuite.ViewModels
             }));
         }
 
+        private void ApplyUpscaleDaemonStatus(SuperResolutionDaemonStatus st)
+        {
+            this.upscaleDaemonStatus = st;
+            this.OnPropertyChanged(nameof(this.UpscaleDaemonConnected));
+            this.OnPropertyChanged(nameof(this.UpscaleDaemonBadge));
+            if (st.AvailableModels != null && st.AvailableModels.Count > 0)
+            {
+                this.UpscaleAvailableModels.Clear();
+                foreach (var m in st.AvailableModels) this.UpscaleAvailableModels.Add(m);
+                if (!this.UpscaleAvailableModels.Contains(this.selectedUpscaleModel))
+                {
+                    this.SelectedUpscaleModel = this.UpscaleAvailableModels[0];
+                }
+            }
+        }
+
+        private void ApplyUpscaleJobStatus(UpscaleJobStatus j)
+        {
+            this.upscaleJobStatus = j;
+            this.OnPropertyChanged(nameof(this.UpscaleJobStateBadge));
+            this.OnPropertyChanged(nameof(this.UpscaleJobProgress));
+            this.OnPropertyChanged(nameof(this.UpscaleJobMessage));
+            this.OnPropertyChanged(nameof(this.UpscaleJobFramesLabel));
+            this.OnPropertyChanged(nameof(this.UpscaleJobFpsLabel));
+            this.OnPropertyChanged(nameof(this.UpscaleJobEtaLabel));
+            this.OnPropertyChanged(nameof(this.UpscaleBackendLabel));
+            this.OnPropertyChanged(nameof(this.UpscaleOutputPathLabel));
+        }
+
+        private void ApplyRecorderStatus(FrameRecordingStatus r)
+        {
+            this.recorderStatus = r;
+            this.OnPropertyChanged(nameof(this.RecorderStatusText));
+            this.OnPropertyChanged(nameof(this.RecorderToggleText));
+        }
+
+        private void LaunchUpscaleDaemon()
+        {
+            try
+            {
+                if (this.upscaleDaemonProcess != null && !this.upscaleDaemonProcess.HasExited)
+                {
+                    var _ = this.engine.SuperRes.CheckDaemonHealthAsync();
+                    return;
+                }
+                string repoRoot = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "..", ".."));
+                string dir = Path.Combine(repoRoot, "companions", "super-resolution");
+                if (!Directory.Exists(dir)) dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "companions", "super-resolution");
+                string script = Path.Combine(dir, "upscale_daemon.py");
+                string venvPy = Path.Combine(dir, ".venv", "Scripts", "python.exe");
+                string exe = File.Exists(venvPy) ? venvPy : "py";
+                string args = File.Exists(venvPy) ? "\"" + script + "\"" : "-3.12 \"" + script + "\"";
+
+                this.upscaleDaemonProcess = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = exe,
+                    Arguments = args,
+                    WorkingDirectory = dir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+                this.LatestLogText = "[UPSCALE] Launching DirectML Super-Resolution Daemon...";
+                System.Threading.Tasks.Task.Run(async () =>
+                {
+                    await System.Threading.Tasks.Task.Delay(2500);
+                    await this.engine.SuperRes.CheckDaemonHealthAsync();
+                });
+            }
+            catch (Exception ex)
+            {
+                this.LatestLogText = "[UPSCALE] Daemon launch error: " + ex.Message;
+            }
+        }
+
         private void OnVoiceStatusChanged(object sender, HollywoodVoiceStatus st)
         {
             if (st == null) return;
@@ -1387,6 +1566,10 @@ namespace KinectOmniSuite.ViewModels
                 if (this.voiceDaemonProcess != null && !this.voiceDaemonProcess.HasExited)
                 {
                     this.voiceDaemonProcess.Kill();
+                }
+                if (this.upscaleDaemonProcess != null && !this.upscaleDaemonProcess.HasExited)
+                {
+                    this.upscaleDaemonProcess.Kill();
                 }
             }
             catch { }

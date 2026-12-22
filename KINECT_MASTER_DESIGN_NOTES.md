@@ -1,6 +1,6 @@
 # Kinect Omni-Suite — Master Design & Architecture Notes
 
-> **Document Status:** Phases 1 (`v0.1.0`), 2 (`v0.5.0`), 3 (`v0.8.0`), 4 (`v1.0.0`) & **Hollywood Voice Stack (`v1.1.0`)** Shipped — Phase 5 (`v2.0.0`) Multi-Gen Roadmap Defined (`kirklasalle/Kinect-Omni-Suite`)
+> **Document Status:** Phases 1–4 (`v0.1.0`–`v1.0.0`), **Hollywood Voice Stack (`v1.1.0`)**, & **Super-Resolution Studio (`v1.2.0`)** Shipped — Phase 5 (`v2.0.0`) Multi-Gen Roadmap Defined (`kirklasalle/Kinect-Omni-Suite`)
 > **Working Title:** **Kinect Omni-Suite** *(Master Kinect Desktop Powerhouse & Universal Sensor Hub)*
 > **Owner / Author:** Kirk LaSalle
 > **Date:** 2026-12-22
@@ -414,6 +414,7 @@ Because **Kinect for Windows SDK v1.8** and **SDK v2.0** both ship `Microsoft.Ki
 - [x] **OBS Video Output:** Zero-plugin OBS Browser Source (`/obs/matte`, `/obs/ir`) shipped
 - [x] **MCP Transports:** Both Streamable HTTP (`/mcp`) and stateless Python `stdio` shim shipped
 - [x] **Hollywood Voice Stack (`v1.1.0`):** Shipped **Local Speed King** (`Parakeet TDT 0.6B v3` + `Kokoro-82M ONNX`) as default, all 4 tiers hot-swappable, local Ollama conversation, 11th MCP tool `kinect_speak`, and Workspace 5 studio controls.
+- [x] **Super-Resolution & Mastering Studio (`v1.2.0`):** Workspace 9 scaling Kinect v1 `640×480@30` → 720p/1080p/2K (4:3, 16:9 Smart-Crop, 16:9 Pillarbox) across all frame types using DirectML GPU, DIS Optical-Flow temporal fusion, RCAS, and 12th MCP tool `kinect_upscale_video`.
 - [ ] **Xbox One Kinect v2 Adapter:** Acquire USB 3.0 PC Adapter to begin live `KinectBackend.V2` validation for Phase 5 (`v2.0.0`).
 
 ---

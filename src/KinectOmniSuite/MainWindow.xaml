@@ -5,7 +5,7 @@
         xmlns:views="clr-namespace:KinectOmniSuite.Views"
         xmlns:ctrl="clr-namespace:KinectOmniSuite.Controls"
         xmlns:models="clr-namespace:KinectCore.Models;assembly=KinectCore"
-        Title="Kinect Omni-Suite — Engineering Telemetry Cockpit (v1.1)"
+        Title="Kinect Omni-Suite — Engineering Telemetry Cockpit (v1.2)"
         Width="1440" Height="880"
         MinWidth="1120" MinHeight="680"
         Background="{StaticResource CanvasBaseBrush}"
@@ -45,7 +45,7 @@
                         </Ellipse.Style>
                     </Ellipse>
                     <TextBlock Text="KINECT OMNI-SUITE" FontSize="13.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
-                    <TextBlock Text=" v1.1" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                    <TextBlock Text=" v1.2" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
                                Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Bottom" Margin="4,0,0,1" />
                 </StackPanel>
 
@@ -155,6 +155,8 @@
                     <Separator Background="{StaticResource BorderHairlineBrush}" Margin="10,8" />
                     <RadioButton Content="8. Bridge" GroupName="Nav" Style="{StaticResource RailNavButton}"
                                  Command="{Binding SelectWorkspaceCommand}" CommandParameter="8" />
+                    <RadioButton Content="9. Upscale" GroupName="Nav" Style="{StaticResource RailNavButton}"
+                                 Command="{Binding SelectWorkspaceCommand}" CommandParameter="9" />
                 </StackPanel>
             </Border>
 
@@ -168,6 +170,7 @@
                 <views:TouchlessAdaptiveView x:Name="TouchView" Visibility="Collapsed" />
                 <views:AppliedModesView x:Name="AppliedModesView" Visibility="Collapsed" />
                 <views:BridgeAgentHubView x:Name="BridgeView" Visibility="Collapsed" />
+                <views:SuperResolutionView x:Name="UpscaleView" Visibility="Collapsed" />
             </Grid>
 
             <!-- RIGHT COLLAPSIBLE HARDWARE CONTROL DECK -->

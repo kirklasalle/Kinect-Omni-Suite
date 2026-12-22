@@ -19,7 +19,7 @@ namespace KinectCore.Tests
 
         private static int Main()
         {
-            Console.WriteLine("=== Kinect Omni-Suite — KinectCore Unit Tests (Phase 4+ v1.1) ===");
+            Console.WriteLine("=== Kinect Omni-Suite — KinectCore Unit Tests (v1.2.0) ===");
             RunTest("SetupProfilePresets_DeskFullRoomAndScan", TestSetupProfilePresets);
             RunTest("TiltMotorController_ClampingAndCoalescing", TestTiltMotorController);
             RunTest("DepthProcessor_RenderModesAndRuler", TestDepthProcessor);
@@ -44,6 +44,10 @@ namespace KinectCore.Tests
             RunTest("HollywoodVoice_CommandRouterAndConfirmations", TestHollywoodVoiceCommandRouter);
             RunTest("KinectBridge_VoiceEndpointsAndMcpSpeakTool", TestBridgeVoiceAndMcpSpeak);
             RunTest("AudioSpeech_ExternalParakeetTranscriptIngest", TestExternalTranscriptIngest);
+            RunTest("SuperRes_GeometryCalculations720p1080p2K", TestSuperResGeometry);
+            RunTest("SuperRes_RealtimeRcasUpscalerAndDimensions", TestSuperResRealtimeRcas);
+            RunTest("SuperRes_FrameRecorderCapturesPngSequence", TestSuperResRecorder);
+            RunTest("KinectBridge_UpscaleEndpointsAndMcpTool12", TestBridgeUpscaleAndMcp12);
 
             Console.WriteLine();
             Console.WriteLine("RESULTS: {0} passed, {1} failed", passed, failed);
@@ -574,6 +578,78 @@ namespace KinectCore.Tests
                 var evt = svc.InjectExternalTranscript("take snapshot", 0.97, "Parakeet TDT 0.6B v3", 14.5);
                 Assert(evt != null && captured != null, "InjectExternalTranscript must emit SpeechRecognized.");
                 Assert(captured.Text == "take snapshot" && Math.Abs(captured.SoundAngleDeg - 14.5) < 0.01, "Transcript payload mismatch.");
+            }
+        }
+
+        private static void TestSuperResGeometry()
+        {
+            int w, h;
+            UpscaleGeometry.ComputeOutputDimensions(UpscaleTargetResolution.Hd720p, UpscaleFramingMode.Preserve4x3, out w, out h);
+            Assert(w == 960 && h == 720, "720p 4:3 expected 960x720.");
+            UpscaleGeometry.ComputeOutputDimensions(UpscaleTargetResolution.Fhd1080p, UpscaleFramingMode.SmartCrop16x9, out w, out h);
+            Assert(w == 1920 && h == 1080, "1080p 16:9 crop expected 1920x1080.");
+            UpscaleGeometry.ComputeOutputDimensions(UpscaleTargetResolution.Qhd2K1440p, UpscaleFramingMode.Pillarbox16x9, out w, out h);
+            Assert(w == 2560 && h == 1440, "2K pillarbox expected 2560x1440.");
+            UpscaleGeometry.ComputeOutputDimensions(UpscaleTargetResolution.Qhd2K1440p, UpscaleFramingMode.Preserve4x3, out w, out h);
+            Assert(w == 1920 && h == 1440, "2K 4:3 expected 1920x1440.");
+        }
+
+        private static void TestSuperResRealtimeRcas()
+        {
+            byte[] src = new byte[64 * 48 * 4];
+            for (int i = 0; i < src.Length; i += 4)
+            {
+                src[i] = 100; src[i + 1] = 140; src[i + 2] = 180; src[i + 3] = 255;
+            }
+            byte[] up = SuperResolutionService.UpscaleBgra32Realtime(src, 64, 48, 128, 72, UpscaleFramingMode.Pillarbox16x9, 0.35);
+            Assert(up.Length == 128 * 72 * 4, "Upscaled buffer size must match 128x72x4.");
+            Assert(up[0] == 0 && up[3] == 255, "Pillarbox sidebars must be opaque black.");
+            int midIdx = (36 * 128 + 64) * 4;
+            Assert(up[midIdx + 2] > 170, "Pillarbox center must contain scaled image pixels.");
+        }
+
+        private static void TestSuperResRecorder()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "KinectRecTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                using (var svc = new SuperResolutionService())
+                {
+                    string folder = svc.StartRecording(tempDir, UpscaleFrameKind.RgbVideo);
+                    byte[] px = new byte[16 * 12 * 4];
+                    svc.OnColorFrame(new VideoFrameBuffer { Width = 16, Height = 12, Bgra32Pixels = px });
+                    svc.OnColorFrame(new VideoFrameBuffer { Width = 16, Height = 12, Bgra32Pixels = px });
+                    var st = svc.StopRecording();
+                    Assert(!st.IsRecording && st.FramesCaptured == 2, "Expected 2 recorded PNG frames.");
+                    Assert(Directory.GetFiles(folder, "*.png").Length == 2, "PNG sequence folder must contain 2 files.");
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        private static void TestBridgeUpscaleAndMcp12()
+        {
+            using (var engine = new KinectEngine())
+            using (var bridge = new KinectBridgeServer(engine))
+            {
+                var cfg = new BridgeConfig { Port = 18185, AllowTelemetryRead = true, AllowHardwareControl = false };
+                Assert(bridge.Start(cfg), "Bridge must start on 18185.");
+
+                using (var wc = new WebClient())
+                {
+                    string st = wc.DownloadString("http://127.0.0.1:18185/api/v1/upscale/status");
+                    Assert(st.Contains("daemon") && st.Contains("job"), "Upscale status must return daemon and job.");
+                }
+
+                string toolsList = PostJson("http://127.0.0.1:18185/mcp", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}", null);
+                Assert(toolsList.Contains("kinect_upscale_video"), "tools/list must include 12th tool kinect_upscale_video.");
+
+                string denied = PostJson("http://127.0.0.1:18185/mcp",
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"kinect_upscale_video\",\"arguments\":{\"action\":\"start\",\"input_path\":\"x.mp4\"}}}", null);
+                Assert(denied.Contains("PERMISSION_DENIED"), "kinect_upscale_video start must require Hardware Control scope.");
             }
         }
 

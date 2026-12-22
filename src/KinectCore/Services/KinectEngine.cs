@@ -27,6 +27,7 @@ namespace KinectCore.Services
         private readonly AdaptiveInteractionService adaptiveInteractionService = new AdaptiveInteractionService();
         private readonly KinectFusionService fusionService = new KinectFusionService();
         private readonly AppliedModesService appliedModesService = new AppliedModesService();
+        private readonly SuperResolutionService superResolutionService = new SuperResolutionService();
         private readonly FpsCounter colorFpsCounter = new FpsCounter();
         private readonly FpsCounter depthFpsCounter = new FpsCounter();
         private readonly FpsCounter skeletonFpsCounter = new FpsCounter();
@@ -114,6 +115,8 @@ namespace KinectCore.Services
             this.audioSpeechService.TelemetryUpdated += (s, a) => { lock (this.stateLock) { this.latestAudioTelemetry = a; } };
             this.adaptiveInteractionService.TelemetryUpdated += (s, z) => { lock (this.stateLock) { this.latestAdaptiveZone = z.Zone; } };
             this.fusionService.LogMessage += msg => this.Log(EngineLogLevel.Info, "FUSION", msg);
+            this.superResolutionService.LogMessage += msg => this.Log(EngineLogLevel.Info, "UPSCALE", msg);
+            this.backgroundRemovalService.MatteFrameReady += (s, m) => this.superResolutionService.OnMatteFrame(m);
             this.appliedModesService.Desk.DiscreteTiltRequested += angle => this.tiltController.RequestAngle(angle);
             this.appliedModesService.Sentry.SnapshotCallback = () =>
             {
@@ -131,6 +134,7 @@ namespace KinectCore.Services
         public AdaptiveInteractionService AdaptiveInteraction => this.adaptiveInteractionService;
         public KinectFusionService Fusion => this.fusionService;
         public AppliedModesService AppliedModes => this.appliedModesService;
+        public SuperResolutionService SuperRes => this.superResolutionService;
 
         public void SetActiveWorkspace(int workspaceIndex)
         {
@@ -1067,6 +1071,7 @@ namespace KinectCore.Services
                 };
 
                 lock (this.stateLock) { this.latestColorFrame = videoFrame; }
+                this.superResolutionService.OnColorFrame(videoFrame);
                 this.ColorFrameReady?.Invoke(this, videoFrame);
             }
         }
@@ -1127,6 +1132,7 @@ namespace KinectCore.Services
                     this.primaryUserDistanceMeters = health.PrimaryUserDistanceMeters;
                 }
 
+                this.superResolutionService.OnDepthFrame(depthFrame);
                 this.DepthFrameReady?.Invoke(this, depthFrame);
             }
         }
@@ -1230,6 +1236,7 @@ namespace KinectCore.Services
                     this.activeUsers = depthFrame.ActivePlayerCount;
                     this.primaryUserDistanceMeters = depthFrame.PrimaryUserDistanceMeters;
                 }
+                this.superResolutionService.OnDepthFrame(depthFrame);
                 this.DepthFrameReady?.Invoke(this, depthFrame);
             }
 
@@ -1492,6 +1499,7 @@ namespace KinectCore.Services
             this.audioSpeechService.Dispose();
             this.adaptiveInteractionService.Dispose();
             this.fusionService.Dispose();
+            this.superResolutionService.Dispose();
             this.DetachLiveSensor();
         }
 
