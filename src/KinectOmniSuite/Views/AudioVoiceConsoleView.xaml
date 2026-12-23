@@ -98,8 +98,10 @@
                             </UniformGrid>
 
                             <CheckBox Content="Spoken Command Confirmations" Style="{StaticResource CockpitSwitch}" IsChecked="{Binding VoiceSpokenConfirmations, Mode=TwoWay}" />
-                            <CheckBox Content="Local Ollama Conversation" Style="{StaticResource CockpitSwitch}" IsChecked="{Binding VoiceOllamaEnabled, Mode=TwoWay}" />
-                            <CheckBox Content="Ollama CPU Mode (Keeps 4 GB GPU Free)" Style="{StaticResource CockpitSwitch}" IsChecked="{Binding VoiceOllamaCpuMode, Mode=TwoWay}" />
+                            <CheckBox Content="Local Ollama Conversation" Style="{StaticResource CockpitSwitch}" IsChecked="{Binding VoiceOllamaEnabled, Mode=TwoWay}"
+                                      ToolTip="Route non-command speech transcripts to local Ollama for conversational replies." />
+                            <CheckBox Content="Ollama CPU Mode (Keeps 4 GB GPU Free)" Style="{StaticResource CockpitSwitch}" IsChecked="{Binding VoiceOllamaCpuMode, Mode=TwoWay}"
+                                      ToolTip="Recommended on GTX 1050 Ti (Pascal sm_61): avoids CUDA hangs/HTTP 500s and delivers ~884 ms warm replies with gemma3:1b." />
 
                             <DockPanel Margin="0,4,0,6">
                                 <TextBlock Text="OLLAMA MODEL:" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" DockPanel.Dock="Left" />
@@ -117,9 +119,23 @@
                                      FontFamily="{StaticResource MonoFont}" FontSize="10.5" Padding="6,4" Margin="0,0,0,5" />
                             <UniformGrid Columns="2" Margin="0,0,0,6">
                                 <Button Content="SPEAK TEST" Style="{StaticResource CyanActionButton}" Padding="6,5" FontSize="10.5" Margin="0,0,4,0"
-                                        Command="{Binding VoiceSpeakTestCommand}" />
-                                <Button Content="ASK COCKPIT AI" Style="{StaticResource CockpitButton}" Padding="6,5" FontSize="10.5" Margin="4,0,0,0"
-                                        Command="{Binding VoiceAskAiCommand}" />
+                                        Command="{Binding VoiceSpeakTestCommand}"
+                                        ToolTip="Speak the text above via active Voice Tier (Kokoro-82M if daemon online, else instant non-blocking SAPI)." />
+                                <Button Content="{Binding VoiceAskAiButtonText}" Padding="6,5" FontSize="10.5" Margin="4,0,0,0"
+                                        Command="{Binding VoiceAskAiCommand}"
+                                        ToolTip="Send prompt to local Ollama AI (CPU mode default keeps 4 GB GPU free) and speak the reply.">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource CockpitButton}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsAiBusy}" Value="True">
+                                                    <Setter Property="Background" Value="#26FFB300" />
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}" />
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
                             </UniformGrid>
 
                             <TextBlock Text="{Binding VoiceStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="9.5"

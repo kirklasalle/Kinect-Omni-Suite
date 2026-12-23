@@ -9,6 +9,8 @@ namespace KinectOmniSuite.Views
     public partial class TouchlessAdaptiveView : UserControl
     {
         private bool wired;
+        private bool wasGripped;
+        private Button hoveredTile;
 
         public TouchlessAdaptiveView()
         {
@@ -34,7 +36,7 @@ namespace KinectOmniSuite.Views
             this.ZoneText.Text = string.Format("{0} ({1:0.00} m)", zName, d.PrimaryDistanceMeters);
             this.HandStatusText.Text = d.HasHandPointer
                 ? string.Format("CURSOR: ({0:0.00}, {1:0.00}) | GRIP: {2}", d.HandX, d.HandY, d.IsGripped ? "CLOSED" : "OPEN")
-                : "CURSOR: NO TRACKED HAND";
+                : "CURSOR: NO TRACKED HAND (0.85–3.0 m)";
             this.SunlightBanner.Visibility = d.VoiceOnlySunlightFallback ? Visibility.Visible : Visibility.Collapsed;
 
             // Morph tile spacing & scale dynamically based on distance zone!
@@ -53,13 +55,48 @@ namespace KinectOmniSuite.Views
             double h = this.CursorCanvas.ActualHeight;
             if (w > 10 && h > 10)
             {
+                double cx = d.HandX * w;
+                double cy = d.HandY * h;
                 double size = d.IsGripped ? 28 : 42;
                 this.HandCursor.Width = size;
                 this.HandCursor.Height = size;
                 this.HandCursor.Stroke = d.IsGripped ? (Brush)this.FindResource("AccentAmberBrush") : (Brush)this.FindResource("AccentCyanBrush");
-                Canvas.SetLeft(this.HandCursor, d.HandX * w - size * 0.5);
-                Canvas.SetTop(this.HandCursor, d.HandY * h - size * 0.5);
+                Canvas.SetLeft(this.HandCursor, cx - size * 0.5);
+                Canvas.SetTop(this.HandCursor, cy - size * 0.5);
                 this.HandCursor.Visibility = d.HasHandPointer ? Visibility.Visible : Visibility.Collapsed;
+
+                // Highlight hovered command tile & trigger Command on Open -> Grip transition!
+                Button hit = null;
+                if (d.HasHandPointer)
+                {
+                    var cursorPt = new Point(cx, cy);
+                    foreach (var child in this.TileGrid.Children)
+                    {
+                        if (child is Button btn)
+                        {
+                            Point tl = btn.TranslatePoint(new Point(0, 0), this.CursorCanvas);
+                            Rect r = new Rect(tl, new Size(btn.ActualWidth, btn.ActualHeight));
+                            if (r.Contains(cursorPt))
+                            {
+                                hit = btn;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (hit != this.hoveredTile)
+                {
+                    if (this.hoveredTile != null) this.hoveredTile.ClearValue(Button.BorderBrushProperty);
+                    this.hoveredTile = hit;
+                    if (this.hoveredTile != null) this.hoveredTile.BorderBrush = (Brush)this.FindResource("StatusLockedBrush");
+                }
+
+                if (d.IsGripped && !this.wasGripped && hit != null && hit.Command != null && hit.Command.CanExecute(hit.CommandParameter))
+                {
+                    hit.Command.Execute(hit.CommandParameter);
+                }
+                this.wasGripped = d.IsGripped;
             }
         }
     }

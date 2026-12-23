@@ -345,24 +345,11 @@ namespace KinectCore.Services
             {
                 if (liveSensor != null && liveSensor.IsRunning)
                 {
-                    try
-                    {
-                        var dip = new DepthImagePoint
-                        {
-                            X = px,
-                            Y = py,
-                            Depth = sample.Depth
-                        };
-                        SkeletonPoint sp = liveSensor.CoordinateMapper.MapDepthPointToSkeletonPoint(depthFormat, dip);
-                        reading.CameraX = sp.X;
-                        reading.CameraY = sp.Y;
-                        reading.CameraZ = sp.Z;
-                        return reading;
-                    }
-                    catch
-                    {
-                        // Fall through to nominal pinhole formula below.
-                    }
+                    SkeletonPoint sp = SafeCoordinateMapper.MapDepthPointToSkeletonPoint(liveSensor, depthFormat, px, py, sample.Depth);
+                    reading.CameraX = sp.X;
+                    reading.CameraY = sp.Y;
+                    reading.CameraZ = sp.Z;
+                    return reading;
                 }
 
                 float scale = depth.Width / 320.0f;

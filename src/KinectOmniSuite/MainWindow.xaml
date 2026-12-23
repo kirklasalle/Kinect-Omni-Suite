@@ -5,7 +5,7 @@
         xmlns:views="clr-namespace:KinectOmniSuite.Views"
         xmlns:ctrl="clr-namespace:KinectOmniSuite.Controls"
         xmlns:models="clr-namespace:KinectCore.Models;assembly=KinectCore"
-        Title="Kinect Omni-Suite — Engineering Telemetry Cockpit (v1.4.1)"
+        Title="Kinect Omni-Suite — Engineering Telemetry Cockpit (v1.5.0)"
         Width="1440" Height="880"
         MinWidth="1120" MinHeight="680"
         Background="{StaticResource CanvasBaseBrush}"
@@ -45,7 +45,7 @@
                         </Ellipse.Style>
                     </Ellipse>
                     <TextBlock Text="KINECT OMNI-SUITE" FontSize="13.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
-                    <TextBlock Text=" v1.4.1" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                    <TextBlock Text=" v1.5.0" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
                                Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Bottom" Margin="4,0,0,1" />
                 </StackPanel>
 
@@ -64,9 +64,46 @@
                                  Command="{Binding ApplyProfileCommand}" CommandParameter="{x:Static models:PhysicalSetupProfile.Handheld3DScan}" />
                 </StackPanel>
 
-                <!-- Right Status Pills + Universal Camera Source Selector -->
+                <!-- Right Status Pills + Global Activity/Timeout Indicator + Universal Camera Source Selector -->
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                    <ComboBox Width="195" Style="{StaticResource CockpitComboBox}" Margin="0,0,4,0"
+                    <!-- Global Live Activity / Elapsed Timer / Timeout Pill -->
+                    <Border BorderThickness="1" CornerRadius="3" Padding="8,3" Margin="0,0,8,0"
+                            ToolTip="Shows live status, elapsed seconds, completion, or timeout for every background action.">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="#0E1C14" />
+                                <Setter Property="BorderBrush" Value="{StaticResource StatusLockedBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding OperationStateLevel}" Value="Working">
+                                        <Setter Property="Background" Value="{StaticResource AccentAmberDimBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding OperationStateLevel}" Value="Fault">
+                                        <Setter Property="Background" Value="#2A1214" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource StatusFaultBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding OperationStateText}" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="SemiBold"
+                                   MaxWidth="240" TextTrimming="CharacterEllipsis">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource StatusLockedBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding OperationStateLevel}" Value="Working">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding OperationStateLevel}" Value="Fault">
+                                            <Setter Property="Foreground" Value="{StaticResource StatusFaultBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+
+                    <ComboBox Width="178" Style="{StaticResource CockpitComboBox}" Margin="0,0,4,0"
                               ItemsSource="{Binding AvailableCameraDevices}"
                               SelectedValuePath="DeviceId"
                               DisplayMemberPath="FriendlyName"
@@ -213,11 +250,14 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Button Grid.Column="0" Content="Desk" Padding="4,3" Style="{StaticResource CockpitButton}"
-                                            Command="{Binding SetTiltPresetCommand}" CommandParameter="-10" />
+                                            Command="{Binding SetTiltPresetCommand}" CommandParameter="-10"
+                                            ToolTip="Tilt motor to -10° (angled slightly downward for close desk setups)." />
                                     <Button Grid.Column="2" Content="0°" Padding="4,3" Style="{StaticResource CockpitButton}"
-                                            Command="{Binding SetTiltPresetCommand}" CommandParameter="0" />
+                                            Command="{Binding SetTiltPresetCommand}" CommandParameter="0"
+                                            ToolTip="Level motor to 0° (recommended on Xbox 360 Kinect for head &amp; shoulders)." />
                                     <Button Grid.Column="4" Content="Room" Padding="4,3" Style="{StaticResource CockpitButton}"
-                                            Command="{Binding SetTiltPresetCommand}" CommandParameter="8" />
+                                            Command="{Binding SetTiltPresetCommand}" CommandParameter="8"
+                                            ToolTip="Tilt motor to +8° for full-room standing tracking." />
                                 </Grid>
 
                                 <StackPanel Orientation="Horizontal">
@@ -253,26 +293,35 @@
                                 <TextBlock Text="SENSOR CONTROLS" Style="{StaticResource SectionHeaderText}" />
                                 <CheckBox Content="Near Mode (~0.4–3.0 m)" Style="{StaticResource CockpitSwitch}"
                                           IsChecked="{Binding NearModeEnabled, Mode=TwoWay}"
-                                          IsEnabled="{Binding SupportsNearMode}" />
+                                          IsEnabled="{Binding SupportsNearMode}"
+                                          ToolTipService.ShowOnDisabled="True"
+                                          ToolTip="Commercial Kinect for Windows v1 only (~0.4 m close depth). Unavailable on Xbox 360 Kinect (PID_02AE, 0.8–4.0 m)." />
                                 <CheckBox Content="Force IR Emitter OFF" Style="{StaticResource AmberSwitch}"
                                           IsChecked="{Binding IrEmitterOff, Mode=TwoWay}"
-                                          IsEnabled="{Binding SupportsIrToggle}" />
+                                          IsEnabled="{Binding SupportsIrToggle}"
+                                          ToolTipService.ShowOnDisabled="True"
+                                          ToolTip="Commercial Kinect for Windows v1 only. Disables IR dot projector (pauses depth). Unavailable on Xbox 360 Kinect (PID_02AE)." />
                                 <CheckBox Content="Seated Mode (10-Joint)" Style="{StaticResource CockpitSwitch}"
-                                          IsChecked="{Binding SeatedModeEnabled, Mode=TwoWay}" />
+                                          IsChecked="{Binding SeatedModeEnabled, Mode=TwoWay}"
+                                          ToolTip="Tracks 10 upper-body joints (head, shoulders, arms). Recommended when sitting behind a desk!" />
                                 <CheckBox Content="Skeleton Stream" Style="{StaticResource CockpitSwitch}"
-                                          IsChecked="{Binding SkeletonEnabled, Mode=TwoWay}" />
+                                          IsChecked="{Binding SkeletonEnabled, Mode=TwoWay}"
+                                          ToolTip="Enable/disable skeletal joint tracking. Note: toggling resets Kinect AudioStream (auto-rearmed)." />
 
                                 <TextBlock Text="SKELETON SMOOTHING" Style="{StaticResource SectionHeaderText}" Margin="0,10,0,4" />
                                 <ComboBox Style="{StaticResource CockpitComboBox}"
                                           ItemsSource="{Binding SmoothingPresets}"
-                                          SelectedItem="{Binding SmoothingPreset, Mode=TwoWay}" />
+                                          SelectedItem="{Binding SmoothingPreset, Mode=TwoWay}"
+                                          ToolTip="Responsive = lowest latency; Balanced = everyday; Heavy = ultra-stable joints." />
                             </StackPanel>
                         </Border>
 
                         <!-- Expandable Pro Camera Settings (Commercial K4W v1) -->
                         <Border Style="{StaticResource DeckCard}">
                             <Expander IsExpanded="False" Foreground="{StaticResource TextPrimaryBrush}"
-                                      IsEnabled="{Binding SupportsCameraSettings}">
+                                      IsEnabled="{Binding SupportsCameraSettings}"
+                                      ToolTipService.ShowOnDisabled="True"
+                                      ToolTip="Manual exposure, gain, white balance &amp; sharpness (Commercial Kinect for Windows v1 only; unavailable on Xbox 360 PID_02AE).">
                                 <Expander.Header>
                                     <TextBlock Text="CAMERA PRO SETTINGS" FontSize="10" FontWeight="SemiBold"
                                                Foreground="{StaticResource TextMutedBrush}" />
@@ -321,11 +370,39 @@
                 BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="0,1,0,0" Padding="12,0">
             <DockPanel LastChildFill="True">
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding ConnectionBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
-                               FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Margin="0,0,14,0" />
+                    <TextBlock Text="{Binding ConnectionBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold" Margin="0,0,14,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ConnectionBadgeText}" Value="CONNECTED">
+                                        <Setter Property="Foreground" Value="{StaticResource StatusLockedBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ConnectionBadgeText}" Value="DISCONNECTED">
+                                        <Setter Property="Foreground" Value="{StaticResource StatusFaultBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ConnectionBadgeText}" Value="ERROR">
+                                        <Setter Property="Foreground" Value="{StaticResource StatusFaultBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                     <TextBlock Text="{Binding ColorFps, StringFormat=RGB:{0:0}FPS}" Style="{StaticResource MonoTelemetryText}" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,12,0" />
                     <TextBlock Text="{Binding DepthFps, StringFormat=DEPTH:{0:0}FPS}" Style="{StaticResource MonoTelemetryText}" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,12,0" />
-                    <TextBlock Text="{Binding ActiveUsers, StringFormat=USERS:{0}}" Style="{StaticResource MonoTelemetryText}" Margin="0,0,12,0" />
+                    <TextBlock Text="{Binding ActiveUsers, StringFormat=USERS:{0}}" FontFamily="{StaticResource MonoFont}" FontSize="11" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ActiveUsersPositive}" Value="True">
+                                        <Setter Property="Foreground" Value="{StaticResource StatusLockedBrush}" />
+                                        <Setter Property="FontWeight" Value="Bold" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                     <TextBlock Text="{Binding PrimaryUserDistanceMeters, StringFormat=DIST:{0:0.00}m}" Style="{StaticResource MonoTelemetryText}" Margin="0,0,12,0" />
                     <TextBlock Text="{Binding CurrentTiltAngle, StringFormat=TILT:{0:+0;-0;0}°}" Style="{StaticResource MonoTelemetryText}" Margin="0,0,12,0" />
                     <TextBlock Text="{Binding MemoryMb, StringFormat=RAM:{0:0}MB}" Style="{StaticResource MonoTelemetryText}" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,16,0" />

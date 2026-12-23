@@ -19,7 +19,7 @@ namespace KinectCore.Tests
 
         private static int Main()
         {
-            Console.WriteLine("=== Kinect Omni-Suite — KinectCore Unit Tests (v1.4.0) ===");
+            Console.WriteLine("=== Kinect Omni-Suite — KinectCore Unit Tests (v1.5.0) ===");
             RunTest("SetupProfilePresets_DeskFullRoomAndScan", TestSetupProfilePresets);
             RunTest("TiltMotorController_ClampingAndCoalescing", TestTiltMotorController);
             RunTest("DepthProcessor_RenderModesAndRuler", TestDepthProcessor);
@@ -56,6 +56,7 @@ namespace KinectCore.Tests
             RunTest("DiagnosticTraceLogger_AsyncQueueFlushAndPerfHelpers", TestDiagnosticTracePerfAndHttpHelpers);
             RunTest("HollywoodVoice_LightweightModelPicker", TestHollywoodVoiceLightweightPicker);
             RunTest("KinectBridge_KeepsBodyAndMatteActiveOnWorkspace8", TestBridgeKeepsBodyAndMatteActive);
+            RunTest("SafeCoordinateMapper_StereoPinholeFallbackAccuracy", TestSafeCoordinateMapper);
 
             Console.WriteLine();
             Console.WriteLine("RESULTS: {0} passed, {1} failed", passed, failed);
@@ -227,7 +228,7 @@ namespace KinectCore.Tests
             {
                 Assert(kv.Value.AnchorA != null && kv.Value.AnchorB != null, "Segment " + kv.Key + " must define AnchorA and AnchorB.");
             }
-            Assert(pack.TotalBodyTriangles > 150000, "Expected >150k body triangles, got " + pack.TotalBodyTriangles);
+            Assert(pack.TotalBodyTriangles > 35000 && pack.TotalBodyTriangles < 120000, "Expected fast welded triangle budget (35k..120k), got " + pack.TotalBodyTriangles);
             Console.WriteLine("         Loaded 23 head/hand + 17 body segments ({0:N0} tris), 26 labels", pack.TotalBodyTriangles);
         }
 
@@ -823,6 +824,22 @@ namespace KinectCore.Tests
                 bridge.Stop();
                 Assert(!engine.KeepBodyPipelineActive && !engine.KeepMattePipelineActive, "Bridge Stop must release KeepBody/KeepMatte flags.");
             }
+        }
+
+        private static void TestSafeCoordinateMapper()
+        {
+            var pt = new SkeletonPoint { X = 0.25f, Y = 0.15f, Z = 1.0f };
+            ColorImagePoint cp = SafeCoordinateMapper.MapSkeletonPointFallback(pt, ColorImageFormat.RgbResolution640x480Fps30);
+            Assert(cp.X > 440 && cp.X < 490, "Expected stereo-pinhole X near 464, got " + cp.X);
+            Assert(cp.Y > 145 && cp.Y < 190, "Expected stereo-pinhole Y near 167, got " + cp.Y);
+
+            var depth = new DepthImagePixel[640 * 480];
+            depth[240 * 640 + 320] = new DepthImagePixel { Depth = 1000 };
+            var mapped = new ColorImagePoint[640 * 480];
+            SafeCoordinateMapper.MapDepthFrameFallback(DepthImageFormat.Resolution640x480Fps30, depth, ColorImageFormat.RgbResolution640x480Fps30, mapped);
+            ColorImagePoint centerMapped = mapped[240 * 640 + 320];
+            Assert(centerMapped.X > 325 && centerMapped.X < 345, "Expected stereo baseline X shift >325, got " + centerMapped.X);
+            Assert(mapped[0].X == int.MinValue, "Invalid depth pixels must map to int.MinValue sentinel.");
         }
 
         private static string PostJson(string url, string body, string bearerToken)

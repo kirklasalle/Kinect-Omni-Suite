@@ -20,7 +20,24 @@
                 </Border>
                 <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10" Padding="8,4"
                         Background="#CC0B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="3">
-                    <TextBlock Text="{Binding FusionFramesLabel}" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{StaticResource TextPrimaryBrush}" />
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding FusionScanStateBadge}" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Margin="0,0,8,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsFusionScanning}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource StatusLockedBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsFusionPaused}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding FusionFramesLabel}" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{StaticResource TextPrimaryBrush}" />
+                    </StackPanel>
                 </Border>
                 <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12" Padding="10,5"
                         Background="#CC0B0E12" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="3">
@@ -36,14 +53,22 @@
                     <TextBlock Text="SCAN PRESETS (IDEA B)" Style="{StaticResource SectionHeaderText}" Foreground="{StaticResource AccentCyanBrush}" />
                     <Border Style="{StaticResource DeckCard}">
                         <StackPanel>
-                            <Button Content="Handheld Orbit (Primary)" Style="{StaticResource CockpitButton}" Margin="0,0,0,4"
-                                    Command="{Binding SelectFusionPresetCommand}" CommandParameter="{x:Static models:FusionPreset.HandheldOrbitObject}" />
-                            <Button Content="Turntable (Experimental)" Style="{StaticResource CockpitButton}" Margin="0,0,0,4"
-                                    Command="{Binding SelectFusionPresetCommand}" CommandParameter="{x:Static models:FusionPreset.ExperimentalTurntable}" />
-                            <Button Content="Portrait / Head Bust" Style="{StaticResource CockpitButton}" Margin="0,0,0,4"
-                                    Command="{Binding SelectFusionPresetCommand}" CommandParameter="{x:Static models:FusionPreset.PortraitHeadBust}" />
-                            <Button Content="Room Corner (0.8–4.0 m)" Style="{StaticResource CockpitButton}"
-                                    Command="{Binding SelectFusionPresetCommand}" CommandParameter="{x:Static models:FusionPreset.RoomCorner}" />
+                            <RadioButton Content="Handheld Orbit (Primary)" GroupName="FusionPresets" Style="{StaticResource ProfileRadioButton}" Margin="0,0,0,4"
+                                         IsChecked="{Binding IsFusionPresetOrbit, Mode=OneWay}"
+                                         Command="{Binding SelectFusionPresetCommand}" CommandParameter="{x:Static models:FusionPreset.HandheldOrbitObject}"
+                                         ToolTip="Best accuracy: keep object still and orbit Kinect slowly around it." />
+                            <RadioButton Content="Turntable (Experimental)" GroupName="FusionPresets" Style="{StaticResource ProfileRadioButton}" Margin="0,0,0,4"
+                                         IsChecked="{Binding IsFusionPresetTurntable, Mode=OneWay}"
+                                         Command="{Binding SelectFusionPresetCommand}" CommandParameter="{x:Static models:FusionPreset.ExperimentalTurntable}"
+                                         ToolTip="Static camera, rotating object. Clip tightly behind object to prevent ICP smearing." />
+                            <RadioButton Content="Portrait / Head Bust" GroupName="FusionPresets" Style="{StaticResource ProfileRadioButton}" Margin="0,0,0,4"
+                                         IsChecked="{Binding IsFusionPresetBust, Mode=OneWay}"
+                                         Command="{Binding SelectFusionPresetCommand}" CommandParameter="{x:Static models:FusionPreset.PortraitHeadBust}"
+                                         ToolTip="Smoothly orbit around a seated subject's head &amp; shoulders (0.75–2.2 m on Xbox 360)." />
+                            <RadioButton Content="Room Corner (0.8–4.0 m)" GroupName="FusionPresets" Style="{StaticResource ProfileRadioButton}"
+                                         IsChecked="{Binding IsFusionPresetRoom, Mode=OneWay}"
+                                         Command="{Binding SelectFusionPresetCommand}" CommandParameter="{x:Static models:FusionPreset.RoomCorner}"
+                                         ToolTip="Wider indoor volume (512×384×512) at Default depth range." />
                         </StackPanel>
                     </Border>
 
@@ -58,9 +83,36 @@
                                     <ColumnDefinition Width="4" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Button Grid.Column="0" Content="START" Style="{StaticResource CyanActionButton}" Command="{Binding StartFusionCommand}" />
-                                <Button Grid.Column="2" Content="PAUSE" Style="{StaticResource CockpitButton}" Command="{Binding PauseFusionCommand}" />
-                                <Button Grid.Column="4" Content="RESET" Style="{StaticResource CockpitButton}" Command="{Binding ResetFusionCommand}" />
+                                <Button Grid.Column="0" Content="START" Command="{Binding StartFusionCommand}"
+                                        ToolTip="Allocate GPU AMP volume and start integrating depth frames.">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource CyanActionButton}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsFusionScanning}" Value="True">
+                                                    <Setter Property="Background" Value="#1F00E676" />
+                                                    <Setter Property="BorderBrush" Value="{StaticResource StatusLockedBrush}" />
+                                                    <Setter Property="Foreground" Value="{StaticResource StatusLockedBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button Grid.Column="2" Content="PAUSE" Command="{Binding PauseFusionCommand}"
+                                        ToolTip="Pause or resume depth volume integration without losing your mesh.">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource CockpitButton}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsFusionPaused}" Value="True">
+                                                    <Setter Property="Background" Value="#26FFB300" />
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}" />
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button Grid.Column="4" Content="RESET" Style="{StaticResource FaultStateButton}" Command="{Binding ResetFusionCommand}"
+                                        ToolTip="Clear the 3D volume and reset camera pose tracking to start fresh." />
                             </Grid>
 
                             <TextBlock Text="RENDER MODE" Style="{StaticResource SectionHeaderText}" Margin="0,6,0,4" />

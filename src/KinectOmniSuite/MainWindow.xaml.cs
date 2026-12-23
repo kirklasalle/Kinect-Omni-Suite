@@ -23,7 +23,7 @@ namespace KinectOmniSuite
             this.trayIcon = new NotifyIcon
             {
                 Icon = SystemIcons.Application,
-                Text = "Kinect Omni-Suite (v1.4.1)",
+                Text = "Kinect Omni-Suite (v1.5.0)",
                 Visible = false
             };
             var menu = new ContextMenuStrip();

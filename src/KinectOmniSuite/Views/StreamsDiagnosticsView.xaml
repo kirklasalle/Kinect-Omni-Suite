@@ -21,14 +21,22 @@
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
                     <TextBlock Text="VIEW" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}"
                                VerticalAlignment="Center" Margin="0,0,6,0" />
-                    <Button Content="SPLIT" Style="{StaticResource CockpitButton}" Margin="0,0,3,0"
-                            Command="{Binding SetLayoutCommand}" CommandParameter="{x:Static vm:ViewportLayoutMode.SplitCompare}" />
-                    <Button Content="COLOR" Style="{StaticResource CockpitButton}" Margin="0,0,3,0"
-                            Command="{Binding SetLayoutCommand}" CommandParameter="{x:Static vm:ViewportLayoutMode.SingleColor}" />
-                    <Button Content="DEPTH" Style="{StaticResource CockpitButton}" Margin="0,0,3,0"
-                            Command="{Binding SetLayoutCommand}" CommandParameter="{x:Static vm:ViewportLayoutMode.SingleDepth}" />
-                    <Button Content="PiP" Style="{StaticResource CockpitButton}" Margin="0,0,12,0"
-                            Command="{Binding SetLayoutCommand}" CommandParameter="{x:Static vm:ViewportLayoutMode.PipOverlay}" />
+                    <RadioButton Content="SPLIT" GroupName="Layouts" Style="{StaticResource ProfileRadioButton}" Margin="0,0,3,0"
+                                 IsChecked="{Binding IsSplitLayout, Mode=OneWay}"
+                                 Command="{Binding SetLayoutCommand}" CommandParameter="{x:Static vm:ViewportLayoutMode.SplitCompare}"
+                                 ToolTip="Side-by-side Color/IR and Depth comparison." />
+                    <RadioButton Content="COLOR" GroupName="Layouts" Style="{StaticResource ProfileRadioButton}" Margin="0,0,3,0"
+                                 IsChecked="{Binding IsSingleColorLayout, Mode=OneWay}"
+                                 Command="{Binding SetLayoutCommand}" CommandParameter="{x:Static vm:ViewportLayoutMode.SingleColor}"
+                                 ToolTip="Full-frame RGB or Active IR view." />
+                    <RadioButton Content="DEPTH" GroupName="Layouts" Style="{StaticResource ProfileRadioButton}" Margin="0,0,3,0"
+                                 IsChecked="{Binding IsSingleDepthLayout, Mode=OneWay}"
+                                 Command="{Binding SetLayoutCommand}" CommandParameter="{x:Static vm:ViewportLayoutMode.SingleDepth}"
+                                 ToolTip="Full-frame Depth stream with 3D hover ruler." />
+                    <RadioButton Content="PiP" GroupName="Layouts" Style="{StaticResource ProfileRadioButton}" Margin="0,0,12,0"
+                                 IsChecked="{Binding IsPipLayout, Mode=OneWay}"
+                                 Command="{Binding SetLayoutCommand}" CommandParameter="{x:Static vm:ViewportLayoutMode.PipOverlay}"
+                                 ToolTip="Color full-frame with Depth Picture-in-Picture." />
 
                     <TextBlock Text="COLOR / IR" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}"
                                VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -51,7 +59,8 @@
                     <Button Content="INSPECTOR" Style="{StaticResource CockpitButton}" Margin="0,0,6,0"
                             Command="{Binding ToggleInspectorCommand}" ToolTip="Open/Close World-Class Camera Device Inspector" />
                     <Button Content="CAPTURE SNAPSHOT" Style="{StaticResource CyanActionButton}"
-                            Command="{Binding CaptureSnapshotCommand}" />
+                            Command="{Binding CaptureSnapshotCommand}"
+                            ToolTip="Save RGB/IR PNG, Depth PNG, and telemetry JSON to Snapshots/." />
                 </StackPanel>
             </DockPanel>
         </Border>

@@ -31,6 +31,8 @@ namespace KinectCore.Services
         private StreamWriter csvWriter;
         private string currentRecordingPath;
         private double simPhase;
+        private int faceFrameCounter;
+        private FaceTelemetryData cachedFace = new FaceTelemetryData();
 
         public event EventHandler<BodyFrameData> BodyFrameReady;
         public event Action<string> LogMessage;
@@ -131,15 +133,9 @@ namespace KinectCore.Services
 
                 foreach (Joint joint in primary.Joints)
                 {
-                    float cx = 0.5f;
-                    float cy = 0.5f;
-                    try
-                    {
-                        ColorImagePoint cp = sensor.CoordinateMapper.MapSkeletonPointToColorPoint(joint.Position, cFmt);
-                        cx = cp.X / (float)cw;
-                        cy = cp.Y / (float)ch;
-                    }
-                    catch { }
+                    ColorImagePoint cp = SafeCoordinateMapper.MapSkeletonPointToColorPoint(sensor, joint.Position, cFmt);
+                    float cx = cp.X / (float)cw;
+                    float cy = cp.Y / (float)ch;
 
                     bodyData.Joints[joint.JointType] = new JointPointData
                     {
@@ -166,12 +162,24 @@ namespace KinectCore.Services
                     bodyData.RightHandNormY = hr.ColorY;
                 }
 
-                // Risk Register #4 mitigation: recreate FaceTracker on any color/depth format change.
+                // Risk Register #4 mitigation + 15 Hz FaceTracker throttle (halves CPU on i5-4460!)
                 if (runFaceTracking && colorFrame != null && depthFrame != null &&
                     colorFrame.Format != ColorImageFormat.InfraredResolution640x480Fps30)
                 {
-                    this.UpdateFaceTracking(sensor, colorFrame, depthFrame, primary, bodyData);
+                    if ((this.faceFrameCounter++ & 1) == 0 || !this.cachedFace.TrackSuccessful)
+                    {
+                        this.UpdateFaceTracking(sensor, colorFrame, depthFrame, primary, bodyData);
+                        this.cachedFace = bodyData.Face;
+                    }
+                    else
+                    {
+                        bodyData.Face = this.cachedFace;
+                    }
                 }
+            }
+            else
+            {
+                this.cachedFace = new FaceTelemetryData();
             }
 
             this.RecordIfActive(bodyData);

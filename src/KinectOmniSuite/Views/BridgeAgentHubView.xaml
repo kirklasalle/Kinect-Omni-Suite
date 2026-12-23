@@ -18,7 +18,18 @@
                         <DockPanel Margin="0,0,0,8">
                             <TextBlock Text="DUAL-PLANE SERVER (4A + 4B)" Style="{StaticResource SectionHeaderText}" DockPanel.Dock="Left" Margin="0" />
                             <TextBlock Text="{Binding BridgeStatusBadge}" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
-                                       FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" DockPanel.Dock="Right" />
+                                       FontWeight="Bold" DockPanel.Dock="Right">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsBridgeRunning}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource StatusLockedBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </DockPanel>
 
                         <Grid Margin="0,0,0,8">
@@ -31,8 +42,21 @@
                             <TextBox Grid.Column="1" Text="{Binding BridgePort, Mode=TwoWay}" Background="#0B0E12"
                                      Foreground="{StaticResource AccentCyanBrush}" BorderBrush="{StaticResource BorderHairlineBrush}"
                                      FontFamily="{StaticResource MonoFont}" Padding="6,3" />
-                            <Button Grid.Column="2" Content="{Binding BridgeToggleButtonText}" Style="{StaticResource CyanActionButton}"
-                                    Margin="8,0,0,0" Command="{Binding ToggleBridgeCommand}" />
+                            <Button Grid.Column="2" Content="{Binding BridgeToggleButtonText}"
+                                    Margin="8,0,0,0" Command="{Binding ToggleBridgeCommand}"
+                                    ToolTip="Start or stop the local HTTP/WebSocket/REST/MCP hub on 127.0.0.1.">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource CyanActionButton}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsBridgeRunning}" Value="True">
+                                                <Setter Property="Background" Value="#24FF5252" />
+                                                <Setter Property="BorderBrush" Value="{StaticResource StatusFaultBrush}" />
+                                                <Setter Property="Foreground" Value="{StaticResource StatusFaultBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
                         </Grid>
 
                         <CheckBox Content="Allow LAN Access (Workshop/Tablet — needs urlacl)" Style="{StaticResource AmberSwitch}"

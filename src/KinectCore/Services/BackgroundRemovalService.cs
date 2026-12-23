@@ -248,8 +248,8 @@ namespace KinectCore.Services
                 colorFrame.CopyPixelDataTo(this.fallbackColorBuffer);
                 depthFrame.CopyDepthImagePixelDataTo(this.fallbackDepthPixels);
 
-                sensor.CoordinateMapper.MapDepthFrameToColorFrame(
-                    depthFrame.Format, this.fallbackDepthPixels, colorFrame.Format, this.fallbackMappedPoints);
+                SafeCoordinateMapper.MapDepthFrameToColorFrame(
+                    sensor, depthFrame.Format, this.fallbackDepthPixels, colorFrame.Format, this.fallbackMappedPoints);
 
                 // Clear alpha to 0 (transparent background), keep RGB
                 Buffer.BlockCopy(this.fallbackColorBuffer, 0, this.matteBuffer, 0, Math.Min(this.fallbackColorBuffer.Length, this.matteBuffer.Length));

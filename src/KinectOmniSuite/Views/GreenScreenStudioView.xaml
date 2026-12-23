@@ -11,17 +11,46 @@
                 BorderThickness="1" CornerRadius="4" Padding="10,7" Margin="0,0,0,8">
             <DockPanel LastChildFill="False">
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <Ellipse Width="9" Height="9" Margin="0,0,8,0">
+                        <Ellipse.Style>
+                            <Style TargetType="Ellipse">
+                                <Setter Property="Fill" Value="{StaticResource TextMutedBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsMatteActive}" Value="True">
+                                        <Setter Property="Fill" Value="{StaticResource StatusLockedBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Ellipse.Style>
+                    </Ellipse>
                     <TextBlock Text="BACKDROP" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                    <ComboBox Width="170" Style="{StaticResource CockpitComboBox}" ItemsSource="{Binding GreenScreenBackdrops}"
-                              SelectedItem="{Binding SelectedBackdrop, Mode=TwoWay}" Margin="0,0,16,0" />
-                    <TextBlock Text="EDGE FEATHER" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <Slider Width="120" Minimum="0" Maximum="1" Value="{Binding EdgeFeatherStrength, Mode=TwoWay}"
-                            Style="{StaticResource CockpitSlider}" VerticalAlignment="Center" Margin="0,0,16,0" />
-                    <TextBlock Text="{Binding MatteStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
-                               Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" />
+                    <ComboBox Width="155" Style="{StaticResource CockpitComboBox}" ItemsSource="{Binding GreenScreenBackdrops}"
+                              SelectedItem="{Binding SelectedBackdrop, Mode=TwoWay}" Margin="0,0,12,0"
+                              ToolTip="Choose chroma green/blue, dark studio, cyan grid, or transparent checkerboard." />
+                    <TextBlock Text="EDGE FEATHER" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <Slider Width="85" Minimum="0" Maximum="1" Value="{Binding EdgeFeatherStrength, Mode=TwoWay}"
+                            Style="{StaticResource CockpitSlider}" VerticalAlignment="Center" Margin="0,0,12,0"
+                            ToolTip="Smooth jagged depth edges around hair and shoulders." />
+                    <TextBlock Text="{Binding MatteMaxDepthMeters, StringFormat=CUTOFF:{0:0.0}m}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <Slider Width="85" Minimum="1.0" Maximum="3.8" TickFrequency="0.1" Value="{Binding MatteMaxDepthMeters, Mode=TwoWay}"
+                            Style="{StaticResource CockpitSlider}" VerticalAlignment="Center" Margin="0,0,12,0"
+                            ToolTip="Foreground depth cutoff for instant live matting before full skeleton lock (trim out background walls!)." />
+                    <TextBlock Text="{Binding MatteStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="10" VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsMatteActive}" Value="True">
+                                        <Setter Property="Foreground" Value="{StaticResource StatusLockedBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                 </StackPanel>
                 <Button DockPanel.Dock="Right" Content="SAVE CUTOUT PNG" Style="{StaticResource CyanActionButton}"
-                        Command="{Binding SaveCutoutCommand}" />
+                        Command="{Binding SaveCutoutCommand}"
+                        ToolTip="Save current foreground RGBA cutout (with transparent alpha) to Snapshots/." />
             </DockPanel>
         </Border>
 

@@ -77,24 +77,35 @@
                     <TextBlock Text="MODE &amp; LOOK" Style="{StaticResource SectionHeaderText}" Foreground="{StaticResource AccentCyanBrush}" />
                     <Border Style="{StaticResource DeckCard}">
                         <StackPanel>
-                            <CheckBox x:Name="CkXrayMirror" Content="3D Anatomical X-Ray Mirror" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
-                            <CheckBox x:Name="CkTelemetrySkel" Content="20-Joint Telemetry Overlay" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
-                            <CheckBox x:Name="CkSolidLook" Content="Solid Lit Look (vs X-Ray Glow)" IsChecked="False" Style="{StaticResource CockpitSwitch}" Checked="LookChanged" Unchecked="LookChanged" />
+                            <CheckBox x:Name="CkXrayMirror" Content="3D Anatomical X-Ray Mirror" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged"
+                                      ToolTip="Toggle real-time 3D BodyParts3D skull &amp; 17-segment skeleton overlay." />
+                            <CheckBox x:Name="CkTelemetrySkel" Content="20-Joint Telemetry Overlay" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged"
+                                      ToolTip="Toggle cyan (tracked) and amber (inferred) joint/bone wireframes." />
+                            <CheckBox x:Name="CkSolidLook" Content="Solid Lit Look (vs X-Ray Glow)" IsChecked="False" Style="{StaticResource CockpitSwitch}" Checked="LookChanged" Unchecked="LookChanged"
+                                      ToolTip="Switch between translucent X-ray glow and opaque ivory osteology shading." />
                             <TextBlock Text="REAL-ME BLEND" Style="{StaticResource SectionHeaderText}" Margin="0,8,0,0" />
-                            <Slider x:Name="RealMeSlider" Minimum="0" Maximum="1" Value="0.45" Style="{StaticResource CockpitSlider}" ValueChanged="RealMeSlider_ValueChanged" />
+                            <Slider x:Name="RealMeSlider" Minimum="0" Maximum="1" Value="0.45" Style="{StaticResource CockpitSlider}" ValueChanged="RealMeSlider_ValueChanged"
+                                    ToolTip="Adjust opacity of your live RGB camera feed behind the 3D skeleton." />
                         </StackPanel>
                     </Border>
 
                     <TextBlock Text="ANATOMY LAYERS" Style="{StaticResource SectionHeaderText}" />
                     <Border Style="{StaticResource DeckCard}">
                         <StackPanel>
-                            <CheckBox x:Name="CkBody" Content="Full Body Skeleton (14 seg.)" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
-                            <CheckBox x:Name="CkSkull" Content="Skull &amp; Hinged Jaw" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
-                            <CheckBox x:Name="CkBrain" Content="Brain (Cerebrum + Hindbrain)" IsChecked="False" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
-                            <CheckBox x:Name="CkMuscles" Content="Facial Muscles" IsChecked="False" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
-                            <CheckBox x:Name="CkEyes" Content="Eyes" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
-                            <CheckBox x:Name="CkLabels" Content="26 Anatomical Callout Labels" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
-                            <CheckBox x:Name="CkHandLens" Content="Hand-Tracked X-Ray Lens" IsChecked="False" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged" />
+                            <CheckBox x:Name="CkBody" Content="Full Body Skeleton (17 seg.)" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged"
+                                      ToolTip="All 220 BodyParts3D post-cranial bones incl. neck, ribcage, clavicles, arms, 27-bone hands, and legs." />
+                            <CheckBox x:Name="CkSkull" Content="Skull &amp; Hinged Jaw" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged"
+                                      ToolTip="Full cranium, orbits, teeth, and FaceTracker-driven mandible." />
+                            <CheckBox x:Name="CkBrain" Content="Brain (Cerebrum + Hindbrain)" IsChecked="False" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged"
+                                      ToolTip="Overlay internal cerebrum, cerebellum &amp; brainstem meshes." />
+                            <CheckBox x:Name="CkMuscles" Content="Facial Muscles" IsChecked="False" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged"
+                                      ToolTip="Overlay superficial facial muscle anatomy." />
+                            <CheckBox x:Name="CkEyes" Content="Eyes" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged"
+                                      ToolTip="Show eyeballs inside the orbital cavities." />
+                            <CheckBox x:Name="CkLabels" Content="26 Anatomical Callout Labels" IsChecked="True" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged"
+                                      ToolTip="Display non-overlapping anatomical leader callouts tied to visible layers." />
+                            <CheckBox x:Name="CkHandLens" Content="Hand-Tracked X-Ray Lens" IsChecked="False" Style="{StaticResource CockpitSwitch}" Checked="LayerChanged" Unchecked="LayerChanged"
+                                      ToolTip="Show a cyan scanner reticle following your right hand." />
                         </StackPanel>
                     </Border>
 
@@ -102,10 +113,13 @@
                     <Border Style="{StaticResource DeckCard}">
                         <StackPanel>
                             <TextBlock Text="Scale" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" />
-                            <Slider x:Name="FitScaleSlider" Minimum="0.7" Maximum="1.4" Value="1.0" Style="{StaticResource CockpitSlider}" />
+                            <Slider x:Name="FitScaleSlider" Minimum="0.7" Maximum="1.4" Value="1.0" Style="{StaticResource CockpitSlider}" ValueChanged="FitSlider_ValueChanged"
+                                    ToolTip="Fine-tune skull scale relative to your head size." />
                             <TextBlock Text="Vertical Offset" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" />
-                            <Slider x:Name="FitYSlider" Minimum="-0.15" Maximum="0.15" Value="0.0" Style="{StaticResource CockpitSlider}" />
-                            <Button Content="RESET FIT" Style="{StaticResource CockpitButton}" Margin="0,4,0,0" Click="ResetFit_Click" />
+                            <Slider x:Name="FitYSlider" Minimum="-0.15" Maximum="0.15" Value="0.0" Style="{StaticResource CockpitSlider}" ValueChanged="FitSlider_ValueChanged"
+                                    ToolTip="Nudge skull vertically (meters) to match your hairline/jaw." />
+                            <Button Content="RESET FIT" Style="{StaticResource CockpitButton}" Margin="0,4,0,0" Click="ResetFit_Click"
+                                    ToolTip="Reset skull scale to 1.0x and vertical offset to 0.00 m." />
                         </StackPanel>
                     </Border>
 

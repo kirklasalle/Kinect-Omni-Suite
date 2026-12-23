@@ -187,6 +187,12 @@ namespace KinectCore.Services
 
             try
             {
+                // Fast TCP probe avoids 2,039 ms Windows connection-refused lag when daemon isn't running!
+                if (!this.status.DaemonConnected && !IsLocalPortListening(cfg.DaemonBaseUrl, 120))
+                {
+                    throw new InvalidOperationException("Voice daemon offline (127.0.0.1:8182)");
+                }
+
                 // First try the local Hollywood Voice Daemon (supports all 4 tiers seamlessly)
                 var daemonPayload = new Dictionary<string, object>
                 {
@@ -495,6 +501,10 @@ namespace KinectCore.Services
         public async Task<bool> PushConfigToDaemonAsync()
         {
             var cfg = this.Config;
+            if (!this.status.DaemonConnected && !IsLocalPortListening(cfg.DaemonBaseUrl, 100))
+            {
+                return false;
+            }
             try
             {
                 var payload = new Dictionary<string, object>
@@ -626,6 +636,26 @@ namespace KinectCore.Services
                     throw new InvalidOperationException(code > 0 ? string.Format("HTTP {0}: {1}", code, summary) : summary, wex);
                 }
             });
+        }
+
+        private static bool IsLocalPortListening(string baseUrl, int connectTimeoutMs)
+        {
+            try
+            {
+                var uri = new Uri(baseUrl);
+                using (var tcp = new System.Net.Sockets.TcpClient())
+                {
+                    var ar = tcp.BeginConnect(uri.Host, uri.Port, null, null);
+                    bool ok = ar.AsyncWaitHandle.WaitOne(Math.Max(40, connectTimeoutMs));
+                    if (!ok) return false;
+                    tcp.EndConnect(ar);
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static string GetActiveTierApiKey(HollywoodVoiceConfig cfg)

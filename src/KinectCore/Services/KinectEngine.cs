@@ -396,13 +396,36 @@ namespace KinectCore.Services
 
         public void Start(bool autoFallbackToDemo = true)
         {
+            // Ensure first touch of KinectSensor.KinectSensors occurs on an MTA thread so SDK v1.8
+            // INuiCoordinateMapper binds to MTA (preventing 0x80004002 E_NOINTERFACE on frame callbacks).
+            if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+            {
+                Task.Run(() => this.Start(autoFallbackToDemo)).Wait();
+                return;
+            }
+
             lock (this.stateLock)
             {
                 if (this.started || this.disposed) return;
                 this.started = true;
             }
 
-            this.Log(EngineLogLevel.Info, "CORE", "KinectCore v1.4.1 started. Speech runtimes: " + this.capabilities.InstalledSpeechSummary);
+            this.Log(EngineLogLevel.Info, "CORE", "KinectCore v1.5.0 started (Apt=" + Thread.CurrentThread.GetApartmentState() + "). Speech runtimes: " + this.capabilities.InstalledSpeechSummary);
+
+            try
+            {
+                int count = KinectSensor.KinectSensors.Count;
+                this.Log(EngineLogLevel.Info, "USB", string.Format("MTA Sensor Inventory: {0} Kinect(s) detected.", count));
+                for (int i = 0; i < count; i++)
+                {
+                    var s = KinectSensor.KinectSensors[i];
+                    this.Log(EngineLogLevel.Info, "USB", string.Format("  [{0}] Status={1} | Id='{2}' | Conn='{3}'", i, s.Status, s.UniqueKinectId, s.DeviceConnectionId));
+                }
+            }
+            catch (Exception ex)
+            {
+                this.Log(EngineLogLevel.Warning, "USB", "Kinect enumeration warning: " + ex.Message);
+            }
 
             try
             {
@@ -975,6 +998,10 @@ namespace KinectCore.Services
                     }
                 }
 
+                // Prime CoordinateMapper on this MTA thread right after Start()
+                SafeCoordinateMapper.ResetFallbackFlag();
+                SafeCoordinateMapper.PrimeOnCurrentThread(sensor);
+
                 this.audioSpeechService.Attach(sensor);
                 this.RefreshLiveWorkspaceAttachments();
 
@@ -1328,8 +1355,8 @@ namespace KinectCore.Services
                                 ? DepthImageFormat.Resolution320x240Fps30
                                 : DepthImageFormat.Resolution640x480Fps30;
 
-                            this.liveSensor.CoordinateMapper.MapDepthFrameToColorFrame(
-                                dFmt, latestDepth.RawPixels, frame.Format, this.liveMappedColorPoints);
+                            SafeCoordinateMapper.MapDepthFrameToColorFrame(
+                                this.liveSensor, dFmt, latestDepth.RawPixels, frame.Format, this.liveMappedColorPoints);
 
                             DepthProcessor.RenderCoordinateOverlay(
                                 this.liveColorBgra, w, h,

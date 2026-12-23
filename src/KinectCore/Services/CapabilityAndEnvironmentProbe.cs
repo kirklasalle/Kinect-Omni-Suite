@@ -67,10 +67,14 @@ namespace KinectCore.Services
                 caps.SupportsNearMode = false;
             }
 
-            // Probe IR emitter toggle support.
+            // Probe IR emitter toggle support (Xbox 360 PID_02AE rejects ForceInfraredEmitterOff).
             try
             {
-                if (sensor.IsRunning)
+                if (looksLikeXbox360)
+                {
+                    caps.SupportsInfraredEmitterToggle = false;
+                }
+                else if (sensor.IsRunning)
                 {
                     bool current = sensor.ForceInfraredEmitterOff;
                     sensor.ForceInfraredEmitterOff = current;

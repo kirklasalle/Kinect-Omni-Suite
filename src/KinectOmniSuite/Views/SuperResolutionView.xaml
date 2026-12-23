@@ -35,8 +35,21 @@
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                     <TextBlock Text="{Binding RecorderStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="10"
                                Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
-                    <Button Content="{Binding RecorderToggleText}" Style="{StaticResource CyanActionButton}" Padding="12,4"
-                            Command="{Binding ToggleFrameRecordingCommand}" />
+                    <Button Content="{Binding RecorderToggleText}" Padding="12,4"
+                            Command="{Binding ToggleFrameRecordingCommand}"
+                            ToolTip="Start/stop recording raw 30 FPS PNG frames into Recordings/ for offline super-resolution mastering.">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource CyanActionButton}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsRecorderActive}" Value="True">
+                                        <Setter Property="Background" Value="#1F00E676" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource StatusLockedBrush}" />
+                                        <Setter Property="Foreground" Value="{StaticResource StatusLockedBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -135,7 +148,24 @@
                 <StackPanel>
                     <DockPanel Margin="0,0,0,10">
                         <TextBlock Text="MASTERING TELEMETRY &amp; DIRECTML ENGINE" Style="{StaticResource SectionHeaderText}" Foreground="{StaticResource AccentCyanBrush}" DockPanel.Dock="Left" Margin="0" />
-                        <TextBlock Text="{Binding UpscaleJobStateBadge}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" DockPanel.Dock="Right" />
+                        <TextBlock Text="{Binding UpscaleJobStateBadge}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" DockPanel.Dock="Right">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding UpscaleJobLevel}" Value="Working">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding UpscaleJobLevel}" Value="Success">
+                                            <Setter Property="Foreground" Value="{StaticResource StatusLockedBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding UpscaleJobLevel}" Value="Fault">
+                                            <Setter Property="Foreground" Value="{StaticResource StatusFaultBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                     </DockPanel>
 
                     <Border Background="#07090C" BorderBrush="{StaticResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="4" Padding="16" Margin="0,0,0,14">

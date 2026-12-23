@@ -104,22 +104,9 @@ namespace KinectCore.Services
             sb.AppendFormat("  KINECTSDK10_DIR: {0}", Environment.GetEnvironmentVariable("KINECTSDK10_DIR") ?? "<unset>").AppendLine();
             sb.AppendFormat("  KINECT_TOOLKIT_DIR: {0}", Environment.GetEnvironmentVariable("KINECT_TOOLKIT_DIR") ?? "<unset>").AppendLine();
             sb.AppendFormat("  Session Log: {0}", this.sessionLogPath).AppendLine();
-
-            try
-            {
-                int count = KinectSensor.KinectSensors.Count;
-                sb.AppendFormat("  KinectSensor.KinectSensors.Count: {0}", count).AppendLine();
-                for (int i = 0; i < count; i++)
-                {
-                    var s = KinectSensor.KinectSensors[i];
-                    sb.AppendFormat("    [{0}] Status={1} | UniqueId='{2}' | ConnId='{3}' | IsRunning={4}",
-                        i, s.Status, s.UniqueKinectId, s.DeviceConnectionId, s.IsRunning).AppendLine();
-                }
-            }
-            catch (Exception ex)
-            {
-                sb.AppendFormat("  KinectSensor enumeration error: {0}: {1}", ex.GetType().Name, ex.Message).AppendLine();
-            }
+            // Do NOT touch KinectSensor.KinectSensors on [T01] STA — SDK v1.8 binds INuiCoordinateMapper
+            // to the first thread's COM apartment. Sensor inventory is logged on MTA startup in KinectEngine.
+            sb.AppendLine("  KinectSensor inventory: deferred to MTA engine startup (avoids COM STA/MTA E_NOINTERFACE).");
             sb.AppendLine("========================================================================");
             this.EnqueueRaw(sb.ToString());
         }

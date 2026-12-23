@@ -84,11 +84,60 @@
         </Setter>
     </Style>
 
+    <!-- Global Dark Cockpit ToolTip -->
+    <Style TargetType="ToolTip">
+        <Setter Property="Background" Value="#141B24" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AccentCyanBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="10,6" />
+        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="HasDropShadow" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToolTip">
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="3" Padding="{TemplateBinding Padding}" MaxWidth="360">
+                        <ContentPresenter />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Primary Cyan Accent Button -->
     <Style x:Key="CyanActionButton" TargetType="Button" BasedOn="{StaticResource CockpitButton}">
         <Setter Property="Background" Value="{StaticResource AccentCyanDimBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource AccentCyanBrush}" />
         <Setter Property="Foreground" Value="{StaticResource AccentCyanBrush}" />
+    </Style>
+
+    <!-- Semantic State Buttons: Active (Green), Paused/Working (Amber), Stopped (Slate), Fault/Stop (Red) -->
+    <Style x:Key="ActiveStateButton" TargetType="Button" BasedOn="{StaticResource CockpitButton}">
+        <Setter Property="Background" Value="#1F00E676" />
+        <Setter Property="BorderBrush" Value="{StaticResource StatusLockedBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource StatusLockedBrush}" />
+    </Style>
+
+    <Style x:Key="PausedStateButton" TargetType="Button" BasedOn="{StaticResource CockpitButton}">
+        <Setter Property="Background" Value="#26FFB300" />
+        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}" />
+    </Style>
+
+    <Style x:Key="StoppedStateButton" TargetType="Button" BasedOn="{StaticResource CockpitButton}">
+        <Setter Property="Background" Value="#161C24" />
+        <Setter Property="BorderBrush" Value="{StaticResource BorderHairlineBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+    </Style>
+
+    <Style x:Key="FaultStateButton" TargetType="Button" BasedOn="{StaticResource CockpitButton}">
+        <Setter Property="Background" Value="#24FF5252" />
+        <Setter Property="BorderBrush" Value="{StaticResource StatusFaultBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource StatusFaultBrush}" />
     </Style>
 
     <!-- Profile Segmented RadioButton -->
@@ -185,9 +234,9 @@
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Track" Property="Background" Value="{StaticResource AccentCyanDimBrush}" />
-                            <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource AccentCyanBrush}" />
-                            <Setter TargetName="Thumb" Property="Fill" Value="{StaticResource AccentCyanBrush}" />
+                            <Setter TargetName="Track" Property="Background" Value="#1F00E676" />
+                            <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource StatusLockedBrush}" />
+                            <Setter TargetName="Thumb" Property="Fill" Value="{StaticResource StatusLockedBrush}" />
                             <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
                             <Setter TargetName="Thumb" Property="Margin" Value="0,0,2,0" />
                         </Trigger>

@@ -97,9 +97,23 @@
 
                         <StackPanel Orientation="Horizontal">
                             <Button Content="CALIBRATE POSTURE" Style="{StaticResource CyanActionButton}" Padding="16,8" Margin="0,0,10,0"
-                                    Command="{Binding DeskCalibrateCommand}" />
-                            <Button Content="RESET SESSION" Style="{StaticResource CockpitButton}" Padding="14,8"
-                                    Command="{Binding DeskResetSessionCommand}" />
+                                    Command="{Binding DeskCalibrateCommand}"
+                                    ToolTip="Lock your current upright seated posture (requires tracked skeleton in WS2/WS7)." />
+                            <Button Content="RESET SESSION" Style="{StaticResource CockpitButton}" Padding="14,8" Margin="0,0,12,0"
+                                    Command="{Binding DeskResetSessionCommand}"
+                                    ToolTip="Reset active session duration, eye-strain, and posture history." />
+                            <TextBlock Text="{Binding DeskCalibratedBadge}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" VerticalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding DeskIsCalibrated}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource StatusLockedBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </StackPanel>
                     </StackPanel>
                 </Border>
@@ -166,10 +180,24 @@
                         </UniformGrid>
 
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                            <Button Content="START / PAUSE" Style="{StaticResource CyanActionButton}" Padding="24,10" FontSize="13" Margin="0,0,10,0"
-                                    Command="{Binding WorkshopStartPauseCommand}" />
+                            <Button Content="START / PAUSE" Padding="24,10" FontSize="13" Margin="0,0,10,0"
+                                    Command="{Binding WorkshopStartPauseCommand}"
+                                    ToolTip="Start or pause the active workshop countdown timer.">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource CyanActionButton}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding WorkshopIsRunning}" Value="True">
+                                                <Setter Property="Background" Value="#1F00E676" />
+                                                <Setter Property="BorderBrush" Value="{StaticResource StatusLockedBrush}" />
+                                                <Setter Property="Foreground" Value="{StaticResource StatusLockedBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
                             <Button Content="RESET TIMER" Style="{StaticResource CockpitButton}" Padding="20,10" FontSize="13"
-                                    Command="{Binding WorkshopResetCommand}" />
+                                    Command="{Binding WorkshopResetCommand}"
+                                    ToolTip="Reset the countdown timer to the full preset duration." />
                         </StackPanel>
                     </StackPanel>
                 </Border>
@@ -234,8 +262,21 @@
                     <Border Grid.Column="2" Style="{StaticResource DeckCard}" Margin="0" Padding="14">
                         <StackPanel>
                             <TextBlock Text="3D TRIPWIRE CONTROLS" Style="{StaticResource SectionHeaderText}" />
-                            <Button Content="{Binding SentryArmButtonText}" Style="{StaticResource CyanActionButton}" Padding="14,9" FontSize="12.5" Margin="0,0,0,12"
-                                    Command="{Binding SentryToggleArmCommand}" />
+                            <Button Content="{Binding SentryArmButtonText}" Padding="14,9" FontSize="12.5" Margin="0,0,0,12"
+                                    Command="{Binding SentryToggleArmCommand}"
+                                    ToolTip="Arm or disarm the 1–4 m indoor depth tripwire monitor.">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource CyanActionButton}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SentryIsArmed}" Value="True">
+                                                <Setter Property="Background" Value="#24FF5252" />
+                                                <Setter Property="BorderBrush" Value="{StaticResource StatusFaultBrush}" />
+                                                <Setter Property="Foreground" Value="{StaticResource StatusFaultBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
 
                             <TextBlock Text="{Binding SentryMinDepth, StringFormat=Min Depth: {0:0.0} m}" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" />
                             <Slider Minimum="0.4" Maximum="3.2" TickFrequency="0.1" Value="{Binding SentryMinDepth, Mode=TwoWay}" Style="{StaticResource CockpitSlider}" />

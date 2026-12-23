@@ -77,14 +77,30 @@ namespace KinectOmniSuite.ViewModels
         private double calibrationOffsetY;
 
         private FusionRenderMode selectedFusionRenderMode = FusionRenderMode.ShadedSurface;
+        private FusionPreset selectedFusionPreset = FusionPreset.HandheldOrbitObject;
+        private bool fusionIsScanning;
+        private bool fusionIsPaused;
         private bool fusionPoseFinderEnabled = true;
         private float fusionAlignmentEnergy;
         private int fusionFramesIntegrated;
         private float fusionMinClip = 0.4f;
         private float fusionMaxClip = 1.8f;
-        private string fusionStatusText = "Ready — GTX 1050 Ti AMP Volume";
+        private string fusionStatusText = "Ready — AMP Volume";
+        private bool isMatteActive;
+        private double matteMaxDepthMeters = 2.2;
+        private long lastAudioDispatchTicks;
         private readonly string recordingsDirectory;
         private readonly string exportsDirectory;
+
+        // Global Live Operation, Elapsed-Timer & Timeout Indicator Pill (v1.5.0)
+        private string operationStateLevel = "Ready"; // Ready | Working | Success | Warning | Fault
+        private string operationStateText = "● READY";
+        private string activeOperationLabel = string.Empty;
+        private DateTime activeOperationStartUtc;
+        private Timer operationTickTimer;
+        private int operationSeq;
+        private bool isAiBusy;
+        private string voiceAskAiButtonText = "ASK COCKPIT AI";
 
         public event EventHandler<BodyFrameData> BodyFrameUpdated;
         public event EventHandler<AudioTelemetryData> AudioTelemetryUpdated;
@@ -137,7 +153,7 @@ namespace KinectOmniSuite.ViewModels
         private string rulerCoordText = "X: --  Y: --  Z: -- m";
         private string rulerPlayerText = "NONE";
         private string rulerStatusText = "HOVER DEPTH VIEW";
-        private string latestLogText = "[READY] Kinect Omni-Suite v1.4.1 initialized.";
+        private string latestLogText = "[READY] Kinect Omni-Suite v1.5.0 initialized.";
         private bool audioResetFlash;
 
         // Universal Camera Selector & World-Class Device Inspector (v1.3)
@@ -289,26 +305,73 @@ namespace KinectOmniSuite.ViewModels
                 if (this.engine.BodyKinetics.IsRecording) this.engine.BodyKinetics.StopRecording();
                 else this.engine.BodyKinetics.StartRecording(this.recordingsDirectory);
             });
-            this.SaveCutoutCommand = new RelayCommand(() => this.engine.BackgroundRemoval.SaveCutoutPng(this.snapshotDirectory));
+            this.SaveCutoutCommand = new RelayCommand(() =>
+            {
+                var _ = this.RunOperationAsync("Saving cutout PNG", () =>
+                {
+                    string path = this.engine.BackgroundRemoval.SaveCutoutPng(this.snapshotDirectory);
+                    return string.IsNullOrEmpty(path) ? "No matte frame yet" : "Saved " + Path.GetFileName(path);
+                });
+            });
             this.SelectSpeechRuntimeCommand = new RelayCommand(p =>
             {
                 var opt = (SpeechRuntimeOption)p;
                 this.selectedSpeechRuntime = opt;
-                this.engine.AudioSpeech.SelectSpeechRuntime(opt);
                 this.OnPropertyChanged(nameof(this.IsSpeechOption1));
                 this.OnPropertyChanged(nameof(this.IsSpeechOption2));
                 this.OnPropertyChanged(nameof(this.IsSpeechOption3));
+                var _ = this.RunOperationAsync("Switching speech runtime", () =>
+                {
+                    this.engine.AudioSpeech.SelectSpeechRuntime(opt);
+                    return "Speech: " + opt;
+                });
             });
-            this.SelectFusionPresetCommand = new RelayCommand(p => this.engine.Fusion.SelectPreset((FusionPreset)p));
+            this.SelectFusionPresetCommand = new RelayCommand(p =>
+            {
+                var preset = (FusionPreset)p;
+                this.selectedFusionPreset = preset;
+                this.NotifyFusionPresetStates();
+                var _ = this.RunOperationAsync("Applying scan preset", () =>
+                {
+                    this.engine.Fusion.SelectPreset(preset);
+                    return "Preset: " + preset;
+                });
+            });
             this.StartFusionCommand = new RelayCommand(() =>
             {
                 this.SetProfile(PhysicalSetupProfile.Handheld3DScan);
-                this.engine.Fusion.StartScan(this.engine.IsDemoMode, this.supportsNearMode || this.engine.IsDemoMode);
+                var _ = this.RunOperationAsync("Starting 3D Fusion scan", () =>
+                {
+                    this.engine.Fusion.StartScan(this.engine.IsDemoMode, this.supportsNearMode || this.engine.IsDemoMode);
+                    return "3D Fusion scanning";
+                });
             });
             this.PauseFusionCommand = new RelayCommand(() => this.engine.Fusion.TogglePause());
-            this.ResetFusionCommand = new RelayCommand(() => this.engine.Fusion.ResetVolume());
-            this.ExportFusionCommand = new RelayCommand(p => this.engine.Fusion.ExportMesh(this.exportsDirectory, (FusionExportFormat)p));
-            this.ToggleBridgeCommand = new RelayCommand(this.ToggleBridge);
+            this.ResetFusionCommand = new RelayCommand(() =>
+            {
+                var _ = this.RunOperationAsync("Resetting 3D volume", () =>
+                {
+                    this.engine.Fusion.ResetVolume();
+                    return "Fusion volume reset";
+                });
+            });
+            this.ExportFusionCommand = new RelayCommand(p =>
+            {
+                var fmt = (FusionExportFormat)p;
+                var _ = this.RunOperationAsync("Exporting " + fmt + " mesh", () =>
+                {
+                    string file = this.engine.Fusion.ExportMesh(this.exportsDirectory, fmt);
+                    return "Exported " + Path.GetFileName(file);
+                });
+            });
+            this.ToggleBridgeCommand = new RelayCommand(() =>
+            {
+                var _ = this.RunOperationAsync(this.bridgeServer.IsRunning ? "Stopping Bridge" : "Starting Bridge", () =>
+                {
+                    this.ToggleBridge();
+                    return this.bridgeServer.IsRunning ? "Bridge ONLINE" : "Bridge OFFLINE";
+                });
+            });
             this.OpenDashboardCommand = new RelayCommand(() =>
             {
                 if (!this.isBridgeRunning) this.ToggleBridge();
@@ -351,6 +414,7 @@ namespace KinectOmniSuite.ViewModels
                 this.engine.AppliedModes.Sentry.IsArmed = !this.engine.AppliedModes.Sentry.IsArmed;
                 this.sentryState = this.engine.AppliedModes.Sentry.GetState();
                 this.OnPropertyChanged(nameof(this.SentryArmButtonText));
+                this.OnPropertyChanged(nameof(this.SentryIsArmed));
                 this.OnPropertyChanged(nameof(this.SentryStatusText));
             });
             this.SentryClearEventsCommand = new RelayCommand(() =>
@@ -362,15 +426,28 @@ namespace KinectOmniSuite.ViewModels
             this.RefreshWorkshopChecklist(this.engine.AppliedModes.Workshop.GetState());
 
             this.LaunchVoiceDaemonCommand = new RelayCommand(this.LaunchVoiceDaemon);
-            this.CheckVoiceHealthCommand = new RelayCommand(() => { var _ = this.engine.Voice.CheckDaemonHealthAsync(); });
-            this.RefreshOllamaModelsCommand = new RelayCommand(() => { var _ = this.RefreshOllamaModelsAsync(); });
-            this.VoiceSpeakTestCommand = new RelayCommand(() => this.engine.Voice.SpeakAsync(this.voiceTestPrompt));
+            this.CheckVoiceHealthCommand = new RelayCommand(() =>
+            {
+                var _ = this.RunAsyncTask("Checking Voice Daemon", () => this.engine.Voice.CheckDaemonHealthAsync(),
+                    ok => ok ? "Voice Daemon ONLINE" : "Voice Daemon OFFLINE", 8000);
+            });
+            this.RefreshOllamaModelsCommand = new RelayCommand(() =>
+            {
+                var _ = this.RunAsyncTask("Refreshing Ollama models", () => this.RefreshOllamaModelsAsync(), 8000);
+            });
+            this.VoiceSpeakTestCommand = new RelayCommand(() =>
+            {
+                string txt = this.voiceTestPrompt;
+                var _ = this.RunAsyncTask("Synthesizing speech", () => this.engine.Voice.SynthesizeOrDispatchAsync(txt),
+                    r => r.Succeeded ? ("Spoke via " + r.EngineUsed + " (" + r.LatencyMs + " ms)") : ("Speech error: " + r.ErrorMessage), 20000);
+            });
             this.VoiceAskAiCommand = new RelayCommand(() =>
             {
+                if (this.isAiBusy) return;
                 string prompt = this.voiceTestPrompt;
                 string ctx = string.Format("Profile={0}, Users={1}, Dist={2:0.00}m, Tilt={3}deg, SentryArmed={4}",
                     this.activeProfile, this.activeUsers, this.primaryUserDistanceMeters, this.currentTiltAngle, this.sentryState.IsArmed);
-                var _ = this.engine.Voice.ProcessUtteranceAsync(prompt, () => ctx);
+                var _ = this.AskAiTrackedAsync(prompt, ctx);
             });
 
             this.LaunchUpscaleDaemonCommand = new RelayCommand(this.LaunchUpscaleDaemon);
@@ -699,6 +776,17 @@ namespace KinectOmniSuite.ViewModels
         }
 
         public string MatteStatusText { get { return this.matteStatusText; } private set { this.matteStatusText = value; this.OnPropertyChanged(); } }
+        public bool IsMatteActive { get { return this.isMatteActive; } private set { if (this.isMatteActive != value) { this.isMatteActive = value; this.OnPropertyChanged(); } } }
+        public double MatteMaxDepthMeters
+        {
+            get { return this.matteMaxDepthMeters; }
+            set
+            {
+                this.matteMaxDepthMeters = Math.Max(0.9, Math.Min(4.0, value));
+                this.engine.BackgroundRemoval.FallbackMaxDepthMm = (int)Math.Round(this.matteMaxDepthMeters * 1000.0);
+                this.OnPropertyChanged();
+            }
+        }
         public GreenScreenBackdrop SelectedBackdrop
         {
             get { return this.selectedBackdrop; }
@@ -710,6 +798,199 @@ namespace KinectOmniSuite.ViewModels
             set { this.edgeFeatherStrength = value; this.engine.BackgroundRemoval.EdgeFeatherStrength = value; this.OnPropertyChanged(); }
         }
 
+        // Global Operation / Timeout Status Pill Properties (v1.5.0)
+        public string OperationStateLevel { get { return this.operationStateLevel; } private set { this.operationStateLevel = value; this.OnPropertyChanged(); } }
+        public string OperationStateText { get { return this.operationStateText; } private set { this.operationStateText = value; this.OnPropertyChanged(); } }
+        public bool IsAiBusy { get { return this.isAiBusy; } private set { this.isAiBusy = value; this.OnPropertyChanged(); } }
+        public string VoiceAskAiButtonText { get { return this.voiceAskAiButtonText; } private set { this.voiceAskAiButtonText = value; this.OnPropertyChanged(); } }
+
+        // Semantic Workspace State Properties (v1.5.0)
+        public bool IsFusionPresetOrbit => this.selectedFusionPreset == FusionPreset.HandheldOrbitObject;
+        public bool IsFusionPresetTurntable => this.selectedFusionPreset == FusionPreset.ExperimentalTurntable;
+        public bool IsFusionPresetBust => this.selectedFusionPreset == FusionPreset.PortraitHeadBust;
+        public bool IsFusionPresetRoom => this.selectedFusionPreset == FusionPreset.RoomCorner;
+        public bool IsFusionScanning => this.fusionIsScanning && !this.fusionIsPaused;
+        public bool IsFusionPaused => this.fusionIsScanning && this.fusionIsPaused;
+        public string FusionScanStateBadge => !this.fusionIsScanning ? "STOPPED" : (this.fusionIsPaused ? "PAUSED" : "SCANNING");
+        public bool DeskIsCalibrated => this.deskState != null && this.deskState.IsCalibrated;
+        public string DeskCalibratedBadge => this.DeskIsCalibrated ? "● CALIBRATED" : "⚠ UNCALIBRATED";
+        public bool WorkshopIsRunning => this.workshopState != null && this.workshopState.IsTimerRunning;
+        public bool SentryIsArmed => this.sentryState != null && this.sentryState.IsArmed;
+        public bool IsRecorderActive => this.recorderStatus != null && this.recorderStatus.IsRecording;
+        public bool ActiveUsersPositive => this.activeUsers > 0;
+        public string UpscaleJobLevel
+        {
+            get
+            {
+                string st = (this.upscaleJobStatus.State ?? "idle").ToLowerInvariant();
+                if (st.Contains("run") || st.Contains("start") || st.Contains("process")) return "Working";
+                if (st.Contains("complete") || st.Contains("done")) return "Success";
+                if (st.Contains("fail") || st.Contains("error") || st.Contains("cancel")) return "Fault";
+                return "Idle";
+            }
+        }
+
+        private void NotifyFusionPresetStates()
+        {
+            this.OnPropertyChanged(nameof(this.IsFusionPresetOrbit));
+            this.OnPropertyChanged(nameof(this.IsFusionPresetTurntable));
+            this.OnPropertyChanged(nameof(this.IsFusionPresetBust));
+            this.OnPropertyChanged(nameof(this.IsFusionPresetRoom));
+        }
+
+        private void BeginOperation(string label, out int seq)
+        {
+            seq = Interlocked.Increment(ref this.operationSeq);
+            this.activeOperationLabel = label;
+            this.activeOperationStartUtc = DateTime.UtcNow;
+            this.OperationStateLevel = "Working";
+            this.OperationStateText = "● " + label + "... (0.0s)";
+            if (this.operationTickTimer == null)
+            {
+                this.operationTickTimer = new Timer(this.OnOperationTick, null, 200, 200);
+            }
+        }
+
+        private void OnOperationTick(object state)
+        {
+            if (this.operationStateLevel != "Working") return;
+            double secs = (DateTime.UtcNow - this.activeOperationStartUtc).TotalSeconds;
+            string text = string.Format("● {0}... ({1:0.0}s)", this.activeOperationLabel, secs);
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+            {
+                if (this.operationStateLevel == "Working")
+                {
+                    this.OperationStateText = text;
+                }
+            }));
+        }
+
+        private void EndOperation(int seq, string level, string message)
+        {
+            if (seq != Volatile.Read(ref this.operationSeq)) return;
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+            {
+                if (seq != Volatile.Read(ref this.operationSeq)) return;
+                this.OperationStateLevel = level;
+                this.OperationStateText = message;
+            }));
+            if (level == "Success")
+            {
+                System.Threading.Tasks.Task.Delay(3200).ContinueWith(_ =>
+                {
+                    if (seq == Volatile.Read(ref this.operationSeq))
+                    {
+                        this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+                        {
+                            if (seq == Volatile.Read(ref this.operationSeq))
+                            {
+                                this.OperationStateLevel = "Ready";
+                                this.OperationStateText = "● READY";
+                            }
+                        }));
+                    }
+                });
+            }
+        }
+
+        private async System.Threading.Tasks.Task RunOperationAsync(string label, Func<string> work, int timeoutMs = 15000)
+        {
+            int seq;
+            this.BeginOperation(label, out seq);
+            try
+            {
+                var task = System.Threading.Tasks.Task.Run(work);
+                var winner = await System.Threading.Tasks.Task.WhenAny(task, System.Threading.Tasks.Task.Delay(timeoutMs));
+                if (winner != task)
+                {
+                    DiagnosticTraceLogger.Instance.WritePerf("TIMEOUT", label + " exceeded " + timeoutMs + " ms");
+                    this.EndOperation(seq, "Fault", "✖ TIMEOUT: " + label + " (>" + (timeoutMs / 1000) + "s)");
+                    return;
+                }
+                string doneMsg = await task;
+                this.EndOperation(seq, "Success", "✓ " + (string.IsNullOrEmpty(doneMsg) ? label + " done" : doneMsg));
+            }
+            catch (Exception ex)
+            {
+                DiagnosticTraceLogger.Instance.LogException("OP", label, ex);
+                this.EndOperation(seq, "Fault", "✖ " + label + ": " + ex.Message);
+            }
+        }
+
+        private async System.Threading.Tasks.Task RunAsyncTask(string label, Func<System.Threading.Tasks.Task> work, int timeoutMs = 15000)
+        {
+            int seq;
+            this.BeginOperation(label, out seq);
+            try
+            {
+                var task = work();
+                var winner = await System.Threading.Tasks.Task.WhenAny(task, System.Threading.Tasks.Task.Delay(timeoutMs));
+                if (winner != task)
+                {
+                    this.EndOperation(seq, "Fault", "✖ TIMEOUT: " + label);
+                    return;
+                }
+                await task;
+                this.EndOperation(seq, "Success", "✓ " + label + " done");
+            }
+            catch (Exception ex)
+            {
+                this.EndOperation(seq, "Fault", "✖ " + label + ": " + ex.Message);
+            }
+        }
+
+        private async System.Threading.Tasks.Task RunAsyncTask<T>(string label, Func<System.Threading.Tasks.Task<T>> work, Func<T, string> summary, int timeoutMs = 15000)
+        {
+            int seq;
+            this.BeginOperation(label, out seq);
+            try
+            {
+                var task = work();
+                var winner = await System.Threading.Tasks.Task.WhenAny(task, System.Threading.Tasks.Task.Delay(timeoutMs));
+                if (winner != task)
+                {
+                    this.EndOperation(seq, "Fault", "✖ TIMEOUT: " + label);
+                    return;
+                }
+                T res = await task;
+                this.EndOperation(seq, "Success", "✓ " + (summary != null ? summary(res) : label + " done"));
+            }
+            catch (Exception ex)
+            {
+                this.EndOperation(seq, "Fault", "✖ " + label + ": " + ex.Message);
+            }
+        }
+
+        private async System.Threading.Tasks.Task AskAiTrackedAsync(string prompt, string ctx)
+        {
+            this.IsAiBusy = true;
+            this.VoiceAskAiButtonText = "THINKING...";
+            int seq;
+            this.BeginOperation("Asking Ollama AI", out seq);
+            try
+            {
+                var task = this.engine.Voice.ProcessUtteranceAsync(prompt, () => ctx);
+                var winner = await System.Threading.Tasks.Task.WhenAny(task, System.Threading.Tasks.Task.Delay(35000));
+                if (winner != task)
+                {
+                    this.EndOperation(seq, "Fault", "✖ Ollama AI timed out (>35s)");
+                    return;
+                }
+                string reply = await task;
+                bool isErr = reply != null && reply.StartsWith("Ollama error", StringComparison.OrdinalIgnoreCase);
+                this.EndOperation(seq, isErr ? "Fault" : "Success", isErr ? ("✖ " + reply) : "✓ AI replied");
+            }
+            catch (Exception ex)
+            {
+                this.EndOperation(seq, "Fault", "✖ AI error: " + ex.Message);
+            }
+            finally
+            {
+                this.IsAiBusy = false;
+                this.VoiceAskAiButtonText = "ASK COCKPIT AI";
+            }
+        }
+
         public bool IsSpeechOption1 => this.selectedSpeechRuntime == SpeechRuntimeOption.WindowsSystemSpeech;
         public bool IsSpeechOption2 => this.selectedSpeechRuntime == SpeechRuntimeOption.KinectSpeechV11;
         public bool IsSpeechOption3 => this.selectedSpeechRuntime == SpeechRuntimeOption.LocalAiWhisperPcm;
@@ -717,15 +998,26 @@ namespace KinectOmniSuite.ViewModels
         public int PcmBufferedMs { get { return this.pcmBufferedMs; } private set { this.pcmBufferedMs = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.PcmBufferLabel)); } }
         public string PcmBufferLabel => string.Format("16 kHz PCM Ring Buffer: {0:0.0} / 10.0 s", this.pcmBufferedMs / 1000.0);
         public string AudioReArmLabel => string.Format("Audio Auto-ReArm Recovery Count: {0}", this.audioReArmCount);
+        public string EchoCancellationLabel => this.echoCancellationEnabled ? "AEC ON" : "AEC OFF";
         public bool EchoCancellationEnabled
         {
             get { return this.echoCancellationEnabled; }
-            set { this.echoCancellationEnabled = value; this.engine.AudioSpeech.EchoCancellationEnabled = value; this.OnPropertyChanged(); }
+            set
+            {
+                this.echoCancellationEnabled = value;
+                this.OnPropertyChanged();
+                var _ = this.RunOperationAsync("Updating AEC", () => { this.engine.AudioSpeech.EchoCancellationEnabled = value; return value ? "AEC ON" : "AEC OFF"; });
+            }
         }
         public bool NoiseSuppressionEnabled
         {
             get { return this.noiseSuppressionEnabled; }
-            set { this.noiseSuppressionEnabled = value; this.engine.AudioSpeech.NoiseSuppressionEnabled = value; this.OnPropertyChanged(); }
+            set
+            {
+                this.noiseSuppressionEnabled = value;
+                this.OnPropertyChanged();
+                var _ = this.RunOperationAsync("Updating Noise Suppression", () => { this.engine.AudioSpeech.NoiseSuppressionEnabled = value; return value ? "Noise Suppression ON" : "Noise Suppression OFF"; });
+            }
         }
 
         public double CalibrationOffsetX
@@ -773,7 +1065,8 @@ namespace KinectOmniSuite.ViewModels
                 if (this.selectedWorkspaceIndex != value)
                 {
                     this.selectedWorkspaceIndex = value;
-                    this.engine.SetActiveWorkspace(value);
+                    int wsTarget = value;
+                    var _ = System.Threading.Tasks.Task.Run(() => this.engine.SetActiveWorkspace(wsTarget));
                     this.OnPropertyChanged();
                     this.OnPropertyChanged(nameof(this.IsStreamsWorkspace));
                     this.OnPropertyChanged(nameof(this.SelectedWorkspace));
@@ -896,6 +1189,7 @@ namespace KinectOmniSuite.ViewModels
             }
             catch { }
             this.MatteStatusText = matteMessage;
+            this.IsMatteActive = false;
             this.latestBodyFrame = null;
         }
 
@@ -925,9 +1219,9 @@ namespace KinectOmniSuite.ViewModels
                 if (this.colorMode != value)
                 {
                     this.colorMode = value;
-                    this.engine.SetColorMode(value);
                     this.OnPropertyChanged();
                     this.OnPropertyChanged(nameof(this.IsInfraredMode));
+                    var _ = this.RunOperationAsync("Switching color mode", () => { this.engine.SetColorMode(value); return "Color: " + value; });
                 }
             }
         }
@@ -942,8 +1236,8 @@ namespace KinectOmniSuite.ViewModels
                 if (this.depthResolution != value)
                 {
                     this.depthResolution = value;
-                    this.engine.SetDepthResolution(value);
                     this.OnPropertyChanged();
+                    var _ = this.RunOperationAsync("Switching depth resolution", () => { this.engine.SetDepthResolution(value); return "Depth: " + value; });
                 }
             }
         }
@@ -956,8 +1250,8 @@ namespace KinectOmniSuite.ViewModels
                 if (this.depthRenderMode != value)
                 {
                     this.depthRenderMode = value;
-                    this.engine.SetDepthRenderMode(value);
                     this.OnPropertyChanged();
+                    var _ = this.RunOperationAsync("Switching depth shader", () => { this.engine.SetDepthRenderMode(value); return "Render: " + value; });
                 }
             }
         }
@@ -970,8 +1264,8 @@ namespace KinectOmniSuite.ViewModels
                 if (this.smoothingPreset != value)
                 {
                     this.smoothingPreset = value;
-                    this.engine.SetSmoothingPreset(value);
                     this.OnPropertyChanged();
+                    var _ = this.RunOperationAsync("Updating smoothing", () => { this.engine.SetSmoothingPreset(value); return "Smoothing: " + value; });
                 }
             }
         }
@@ -984,8 +1278,8 @@ namespace KinectOmniSuite.ViewModels
                 if (this.nearModeEnabled != value)
                 {
                     this.nearModeEnabled = value;
-                    this.engine.SetNearMode(value);
                     this.OnPropertyChanged();
+                    var _ = this.RunOperationAsync("Setting Near Mode", () => { this.engine.SetNearMode(value); return value ? "Near Mode ON" : "Near Mode OFF"; });
                 }
             }
         }
@@ -998,8 +1292,8 @@ namespace KinectOmniSuite.ViewModels
                 if (this.seatedModeEnabled != value)
                 {
                     this.seatedModeEnabled = value;
-                    this.engine.SetSeatedMode(value);
                     this.OnPropertyChanged();
+                    var _ = this.RunOperationAsync("Setting tracking mode", () => { this.engine.SetSeatedMode(value); return value ? "Seated 10-Joint ON" : "Standing 20-Joint ON"; });
                 }
             }
         }
@@ -1012,8 +1306,8 @@ namespace KinectOmniSuite.ViewModels
                 if (this.skeletonEnabled != value)
                 {
                     this.skeletonEnabled = value;
-                    this.engine.SetSkeletonEnabled(value);
                     this.OnPropertyChanged();
+                    var _ = this.RunOperationAsync("Toggling Skeleton stream", () => { this.engine.SetSkeletonEnabled(value); return value ? "Skeleton ON" : "Skeleton OFF"; });
                 }
             }
         }
@@ -1026,8 +1320,8 @@ namespace KinectOmniSuite.ViewModels
                 if (this.irEmitterOff != value)
                 {
                     this.irEmitterOff = value;
-                    this.engine.SetIrEmitterOff(value);
                     this.OnPropertyChanged();
+                    var _ = this.RunOperationAsync("Toggling IR emitter", () => { this.engine.SetIrEmitterOff(value); return value ? "IR Emitter OFF" : "IR Emitter ON"; });
                 }
             }
         }
@@ -1077,7 +1371,7 @@ namespace KinectOmniSuite.ViewModels
         public double ColorFps { get { return this.colorFps; } private set { this.colorFps = value; this.OnPropertyChanged(); } }
         public double DepthFps { get { return this.depthFps; } private set { this.depthFps = value; this.OnPropertyChanged(); } }
         public double SkeletonFps { get { return this.skeletonFps; } private set { this.skeletonFps = value; this.OnPropertyChanged(); } }
-        public int ActiveUsers { get { return this.activeUsers; } private set { this.activeUsers = value; this.OnPropertyChanged(); } }
+        public int ActiveUsers { get { return this.activeUsers; } private set { this.activeUsers = value; this.OnPropertyChanged(); this.OnPropertyChanged(nameof(this.ActiveUsersPositive)); } }
         public double PrimaryUserDistanceMeters { get { return this.primaryUserDistanceMeters; } private set { this.primaryUserDistanceMeters = value; this.OnPropertyChanged(); } }
         public double MemoryMb { get { return this.memoryMb; } private set { this.memoryMb = value; this.OnPropertyChanged(); } }
         public bool IrWashoutWarning { get { return this.irWashoutWarning; } private set { this.irWashoutWarning = value; this.OnPropertyChanged(); } }
@@ -1183,12 +1477,19 @@ namespace KinectOmniSuite.ViewModels
 
         private void CaptureSnapshot()
         {
-            this.engine.SaveSnapshot(this.snapshotDirectory);
+            var _ = this.RunOperationAsync("Capturing snapshot", () =>
+            {
+                var res = this.engine.SaveSnapshot(this.snapshotDirectory);
+                return res.Message;
+            });
         }
 
         private void OnEngineColorFrameReady(object sender, VideoFrameBuffer frame)
         {
             if (frame == null || frame.Bgra32Pixels == null) return;
+            // Skip invisible WritePixels uploads when ColorBitmap isn't displayed!
+            int ws = this.selectedWorkspaceIndex;
+            if (ws != 1 && ws != 2) return;
             if (Interlocked.Exchange(ref this.colorRenderPending, 1) != 0) return;
 
             int w = frame.Width;
@@ -1216,6 +1517,8 @@ namespace KinectOmniSuite.ViewModels
         private void OnEngineDepthFrameReady(object sender, DepthFrameBuffer frame)
         {
             if (frame == null || frame.Bgra32Pixels == null) return;
+            // Skip invisible WritePixels uploads when DepthBitmap isn't displayed!
+            if (this.selectedWorkspaceIndex != 1 || this.viewportLayout == ViewportLayoutMode.SingleColor) return;
             if (Interlocked.Exchange(ref this.depthRenderPending, 1) != 0) return;
 
             int w = frame.Width;
@@ -1286,13 +1589,15 @@ namespace KinectOmniSuite.ViewModels
             {
                 this.DeviceAuditSummary = report.Summary;
                 this.AvailableCameraDevices.Clear();
-                foreach (var d in report.Devices) this.AvailableCameraDevices.Add(d);
-
-                this.selectedCameraDeviceId = report.ActiveDeviceId;
+                // Clear SelectedValue briefly before repopulating so WPF ComboBox always re-selects DisplayMemberPath!
+                this.selectedCameraDeviceId = null;
                 this.OnPropertyChanged(nameof(this.SelectedCameraDeviceId));
+                foreach (var d in report.Devices) this.AvailableCameraDevices.Add(d);
 
                 CameraDeviceProfile active = report.Devices.Find(d => string.Equals(d.DeviceId, report.ActiveDeviceId, StringComparison.OrdinalIgnoreCase))
                     ?? (report.Devices.Count > 0 ? report.Devices[0] : null);
+                this.selectedCameraDeviceId = active != null ? active.DeviceId : report.ActiveDeviceId;
+                this.OnPropertyChanged(nameof(this.SelectedCameraDeviceId));
                 if (active != null)
                 {
                     string vidPid = !string.IsNullOrEmpty(active.UsbVid) ? string.Format(" [{0}:{1}]", active.UsbVid, active.UsbPid) : string.Empty;
@@ -1328,6 +1633,11 @@ namespace KinectOmniSuite.ViewModels
             {
                 this.nearModeEnabled = false;
                 this.OnPropertyChanged(nameof(this.NearModeEnabled));
+            }
+            if (!caps.SupportsInfraredEmitterToggle && this.irEmitterOff)
+            {
+                this.irEmitterOff = false;
+                this.OnPropertyChanged(nameof(this.IrEmitterOff));
             }
         }
 
@@ -1377,6 +1687,7 @@ namespace KinectOmniSuite.ViewModels
                     }
                     this.matteBitmap.WritePixels(new Int32Rect(0, 0, matte.Width, matte.Height), matte.Bgra32Pixels, matte.Width * 4, 0);
                     this.MatteStatusText = matte.StatusMessage;
+                    this.IsMatteActive = matte.IsActive;
                 }
                 finally
                 {
@@ -1387,6 +1698,12 @@ namespace KinectOmniSuite.ViewModels
 
         private void OnAudioTelemetryUpdated(object sender, AudioTelemetryData data)
         {
+            if (this.selectedWorkspaceIndex != 5) return;
+            long nowTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+            long prev = Interlocked.Read(ref this.lastAudioDispatchTicks);
+            if ((nowTicks - prev) / (double)System.Diagnostics.Stopwatch.Frequency < 0.065) return;
+            Interlocked.Exchange(ref this.lastAudioDispatchTicks, nowTicks);
+
             this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
             {
                 this.AudioRuntimeStatus = data.ActiveRuntimeStatus;
@@ -1435,6 +1752,7 @@ namespace KinectOmniSuite.ViewModels
         {
             this.upscaleJobStatus = j;
             this.OnPropertyChanged(nameof(this.UpscaleJobStateBadge));
+            this.OnPropertyChanged(nameof(this.UpscaleJobLevel));
             this.OnPropertyChanged(nameof(this.UpscaleJobProgress));
             this.OnPropertyChanged(nameof(this.UpscaleJobMessage));
             this.OnPropertyChanged(nameof(this.UpscaleJobFramesLabel));
@@ -1447,6 +1765,7 @@ namespace KinectOmniSuite.ViewModels
         private void ApplyRecorderStatus(FrameRecordingStatus r)
         {
             this.recorderStatus = r;
+            this.OnPropertyChanged(nameof(this.IsRecorderActive));
             this.OnPropertyChanged(nameof(this.RecorderStatusText));
             this.OnPropertyChanged(nameof(this.RecorderToggleText));
         }
@@ -1662,9 +1981,14 @@ namespace KinectOmniSuite.ViewModels
         {
             this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
             {
+                this.fusionIsScanning = data.IsScanning;
+                this.fusionIsPaused = data.IsPaused;
                 this.FusionAlignmentEnergy = data.AlignmentEnergy;
                 this.FusionFramesIntegrated = data.FramesIntegrated;
                 this.FusionStatusText = data.StatusMessage;
+                this.OnPropertyChanged(nameof(this.IsFusionScanning));
+                this.OnPropertyChanged(nameof(this.IsFusionPaused));
+                this.OnPropertyChanged(nameof(this.FusionScanStateBadge));
             }));
         }
 
@@ -1681,6 +2005,8 @@ namespace KinectOmniSuite.ViewModels
 
                 this.OnPropertyChanged(nameof(this.DeskPostureScore));
                 this.OnPropertyChanged(nameof(this.DeskTooNearActive));
+                this.OnPropertyChanged(nameof(this.DeskIsCalibrated));
+                this.OnPropertyChanged(nameof(this.DeskCalibratedBadge));
                 this.OnPropertyChanged(nameof(this.DeskStatusText));
                 this.OnPropertyChanged(nameof(this.DeskDistanceText));
                 this.OnPropertyChanged(nameof(this.DeskEyeStrainText));
@@ -1688,6 +2014,7 @@ namespace KinectOmniSuite.ViewModels
                 this.OnPropertyChanged(nameof(this.DeskSessionText));
 
                 this.OnPropertyChanged(nameof(this.WorkshopTimerName));
+                this.OnPropertyChanged(nameof(this.WorkshopIsRunning));
                 this.OnPropertyChanged(nameof(this.WorkshopTimerDisplay));
                 this.OnPropertyChanged(nameof(this.WorkshopTimerPercent));
                 this.OnPropertyChanged(nameof(this.WorkshopZoneLabel));
@@ -1695,6 +2022,7 @@ namespace KinectOmniSuite.ViewModels
                 this.OnPropertyChanged(nameof(this.WorkshopStatusText));
 
                 this.OnPropertyChanged(nameof(this.SentryArmButtonText));
+                this.OnPropertyChanged(nameof(this.SentryIsArmed));
                 this.OnPropertyChanged(nameof(this.SentryStatusText));
                 if (snap.Sentry.RecentEvents != null && snap.Sentry.RecentEvents.Count != this.SentryEvents.Count)
                 {
@@ -1846,6 +2174,7 @@ namespace KinectOmniSuite.ViewModels
 
         public void Dispose()
         {
+            try { this.operationTickTimer?.Dispose(); } catch { }
             try
             {
                 if (this.voiceDaemonProcess != null && !this.voiceDaemonProcess.HasExited)
