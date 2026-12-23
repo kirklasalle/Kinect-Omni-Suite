@@ -402,7 +402,7 @@ namespace KinectCore.Services
                 this.started = true;
             }
 
-            this.Log(EngineLogLevel.Info, "CORE", "KinectCore v1.4.0 started. Speech runtimes: " + this.capabilities.InstalledSpeechSummary);
+            this.Log(EngineLogLevel.Info, "CORE", "KinectCore v1.4.1 started. Speech runtimes: " + this.capabilities.InstalledSpeechSummary);
 
             try
             {

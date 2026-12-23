@@ -17,7 +17,7 @@ namespace KinectOmniSuite
 
         protected override void OnStartup(StartupEventArgs e)
         {
-            DiagnosticTraceLogger.Instance.WriteStartupBanner("v1.4.0");
+            DiagnosticTraceLogger.Instance.WriteStartupBanner("v1.4.1");
 
             this.DispatcherUnhandledException += this.OnDispatcherUnhandledException;
             AppDomain.CurrentDomain.UnhandledException += this.OnDomainUnhandledException;

@@ -280,8 +280,9 @@ namespace KinectCore.Services
 
             Action<JointType, float, float, float, JointTrackingState> add = (jt, x, y, jz, st) =>
             {
-                float cx = 0.5f + (x / (jz * 1.12f));
-                float cy = 0.5f - (y / (jz * 0.84f));
+                // Exact Kinect v1 RGB HFOV = 62.0° projection (matches BodyFaceKineticsView!)
+                float cx = 0.5f + (x / (2.0f * jz * 0.6008606f));
+                float cy = 0.5f - (y / (2.0f * jz * 0.4506455f));
                 body.Joints[jt] = new JointPointData
                 {
                     JointType = jt,

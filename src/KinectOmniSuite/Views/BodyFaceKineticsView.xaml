@@ -12,29 +12,35 @@
         <Border Grid.Column="0" Background="#05070B" BorderBrush="{StaticResource BorderHairlineBrush}"
                 BorderThickness="1" CornerRadius="4" ClipToBounds="True">
             <Grid x:Name="StageGrid" SizeChanged="StageGrid_SizeChanged">
-                <!-- Live RGB Camera Layer (opacity controlled by Real-Me slider) -->
-                <Image x:Name="BackdropImage" Source="{Binding ColorBitmap}" Stretch="Uniform" Opacity="0.45" />
+                <!-- 4:3 Aspect-Locked Stage so RGB feed, 3D Viewport3D, and 2D Overlay share the exact 640x480 frustum -->
+                <Viewbox Stretch="Uniform">
+                    <Grid x:Name="AlignedStageGrid" Width="640" Height="480" ClipToBounds="True">
+                        <!-- Live RGB Camera Layer (opacity controlled by Real-Me slider) -->
+                        <Image x:Name="BackdropImage" Source="{Binding ColorBitmap}" Stretch="Fill" Opacity="0.45" />
 
-                <!-- WPF 3D Viewport rendering REAL BodyParts3D Skull/Jaw/Brain/Muscles/Eyes/Hands + 14 Full-Body Segments (Hidden until skeleton locks!) -->
-                <Viewport3D x:Name="AnatomyViewport" Visibility="Collapsed" IsHitTestVisible="False">
-                    <Viewport3D.Camera>
-                        <PerspectiveCamera x:Name="SceneCamera" Position="0,0.05,0" LookDirection="0,0,1" UpDirection="0,1,0" FieldOfView="45.6" />
-                    </Viewport3D.Camera>
-                    <ModelVisual3D>
-                        <ModelVisual3D.Content>
-                            <Model3DGroup>
-                                <AmbientLight Color="#283644" />
-                                <DirectionalLight Color="#9AE8FF" Direction="0.35,-0.55,0.75" />
-                                <DirectionalLight Color="#FFB87A" Direction="-0.55,0.25,0.65" />
-                            </Model3DGroup>
-                        </ModelVisual3D.Content>
-                    </ModelVisual3D>
-                    <ModelVisual3D x:Name="BodyRootVisual" />
-                    <ModelVisual3D x:Name="HeadRootVisual" />
-                </Viewport3D>
+                        <!-- WPF 3D Viewport: Kinect v1 RGB Horizontal FOV = 62.0°, sculpted CT-osteology lighting -->
+                        <Viewport3D x:Name="AnatomyViewport" Visibility="Collapsed" IsHitTestVisible="False">
+                            <Viewport3D.Camera>
+                                <PerspectiveCamera x:Name="SceneCamera" Position="0,0,0" LookDirection="0,0,1" UpDirection="0,1,0"
+                                                   FieldOfView="62.0" NearPlaneDistance="0.12" FarPlaneDistance="10.0" />
+                            </Viewport3D.Camera>
+                            <ModelVisual3D>
+                                <ModelVisual3D.Content>
+                                    <Model3DGroup>
+                                        <AmbientLight Color="#141E28" />
+                                        <DirectionalLight Color="#BCEEFF" Direction="-0.42,-0.58,0.69" />
+                                        <DirectionalLight Color="#2B4E66" Direction="0.62,0.28,0.73" />
+                                    </Model3DGroup>
+                                </ModelVisual3D.Content>
+                            </ModelVisual3D>
+                            <ModelVisual3D x:Name="BodyRootVisual" />
+                            <ModelVisual3D x:Name="HeadRootVisual" />
+                        </Viewport3D>
 
-                <!-- 2D Overlay: Telemetry Skeleton + 26 Non-Overlapping Anatomical Callouts + Hand X-Ray Lens -->
-                <Canvas x:Name="OverlayCanvas" IsHitTestVisible="False" />
+                        <!-- 2D Overlay: Telemetry Skeleton + 26 Non-Overlapping Anatomical Callouts + Hand X-Ray Lens -->
+                        <Canvas x:Name="OverlayCanvas" Width="640" Height="480" IsHitTestVisible="False" />
+                    </Grid>
+                </Viewbox>
 
                 <!-- Top-Left Status Badge -->
                 <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" Padding="8,4"

@@ -220,9 +220,15 @@ namespace KinectCore.Tests
             Assert(pack.IsLoaded, "Anatomy pack must load from " + dir);
             Assert(pack.HeadAndHandMeshes.Count == 23, "Expected 23 xray-mirror meshes, got " + pack.HeadAndHandMeshes.Count);
             Assert(pack.Labels.Count == 26, "Expected 26 anatomical labels, got " + pack.Labels.Count);
-            Assert(pack.BodySegmentMeshes.Count == 14, "Expected 14 BodyParts3D body segments, got " + pack.BodySegmentMeshes.Count);
-            Assert(pack.TotalBodyTriangles > 30000, "Expected >30k body triangles, got " + pack.TotalBodyTriangles);
-            Console.WriteLine("         Loaded 23 head/hand + 14 body segments ({0:N0} tris), 26 labels", pack.TotalBodyTriangles);
+            Assert(pack.BodySegmentMeshes.Count == 17, "Expected 17 BodyParts3D body segments (incl. NeckCervical + both Hands), got " + pack.BodySegmentMeshes.Count);
+            Assert(pack.BodySegmentMeshes.ContainsKey("NeckCervical"), "Missing NeckCervical segment.");
+            Assert(pack.BodySegmentMeshes.ContainsKey("HandLeft") && pack.BodySegmentMeshes.ContainsKey("HandRight"), "Missing 27-bone Hand segments.");
+            foreach (var kv in pack.BodySegmentMeshes)
+            {
+                Assert(kv.Value.AnchorA != null && kv.Value.AnchorB != null, "Segment " + kv.Key + " must define AnchorA and AnchorB.");
+            }
+            Assert(pack.TotalBodyTriangles > 150000, "Expected >150k body triangles, got " + pack.TotalBodyTriangles);
+            Console.WriteLine("         Loaded 23 head/hand + 17 body segments ({0:N0} tris), 26 labels", pack.TotalBodyTriangles);
         }
 
         private static void TestBodyKinetics()

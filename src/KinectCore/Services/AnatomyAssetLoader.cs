@@ -118,6 +118,8 @@ namespace KinectCore.Services
             float[] center = meta.ContainsKey("center")
                 ? ToFloatArray(meta["center"] as ArrayList)
                 : new float[] { min[0] + size[0] * 0.5f, min[1] + size[1] * 0.5f, min[2] + size[2] * 0.5f };
+            float[] anchorA = meta.ContainsKey("anchorA") ? ToFloatArray(meta["anchorA"] as ArrayList) : null;
+            float[] anchorB = meta.ContainsKey("anchorB") ? ToFloatArray(meta["anchorB"] as ArrayList) : null;
 
             if (offV + nv * 6 > bin.Length || offI + ni * 2 > bin.Length)
             {
@@ -153,6 +155,8 @@ namespace KinectCore.Services
                 Min = min,
                 Size = size,
                 Center = center,
+                AnchorA = anchorA,
+                AnchorB = anchorB,
                 Positions = positions,
                 Indices = indices
             };

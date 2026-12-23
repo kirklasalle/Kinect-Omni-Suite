@@ -15,6 +15,8 @@ namespace KinectCore.Models
         public float[] Min { get; set; }
         public float[] Size { get; set; }
         public float[] Center { get; set; }
+        public float[] AnchorA { get; set; }
+        public float[] AnchorB { get; set; }
         public Point3D[] Positions { get; set; }
         public int[] Indices { get; set; }
     }

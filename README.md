@@ -4,7 +4,7 @@
 
 **Turn a classic Kinect for Windows v1 into a dark-mode telemetry cockpit: live 3D BodyParts3D X-Ray Mirror, GPU 3D scanner, OBS depth-keyed green-screen, Blender mocap rig, and MCP-powered spatial eye for AI agents.**
 
-![Version](https://img.shields.io/badge/version-v1.4.0%20Hardware%20%26%20Perf-00E5FF?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v1.4.1%203D%20Anatomy%20Overhaul-00E5FF?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/.NET%20Framework-4.8.1%20x64-512BD4?style=for-the-badge&logo=dotnet)
 ![SDK](https://img.shields.io/badge/Kinect%20SDK-v1.8%20%2B%20Toolkit-0078D4?style=for-the-badge)
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20stdio-FFB300?style=for-the-badge)

@@ -16,6 +16,15 @@ namespace KinectOmniSuite.Views
 {
     public partial class BodyFaceKineticsView : UserControl
     {
+        // Exact Kinect v1 RGB camera half-FOV tangents (HFOV = 62.0°, 4:3 aspect)
+        private const double TanHalfHfov = 0.6008606190275604;
+        private const double TanHalfVfov = 0.4506454642706703; // TanHalfHfov * (480 / 640)
+
+        private static readonly string[] HeadRenderOrder =
+        {
+            "cerebrum", "hindbrain", "eyes", "cranium", "jaw", "muscles"
+        };
+
         private static readonly Tuple<JointType, JointType>[] BonePairs = new Tuple<JointType, JointType>[]
         {
             Tuple.Create(JointType.Head, JointType.ShoulderCenter),
@@ -42,7 +51,7 @@ namespace KinectOmniSuite.Views
         private AnatomyAssetPack assetPack;
         private readonly Dictionary<string, GeometryModel3D> headModels = new Dictionary<string, GeometryModel3D>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, GeometryModel3D> bodyModels = new Dictionary<string, GeometryModel3D>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, Transform3DGroup> bodyTransforms = new Dictionary<string, Transform3DGroup>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, MatrixTransform3D> bodyTransforms = new Dictionary<string, MatrixTransform3D>(StringComparer.OrdinalIgnoreCase);
         private Model3DGroup headGroup3D;
         private AxisAngleRotation3D jawRotation;
         private Transform3DGroup headTransformGroup;
@@ -54,6 +63,23 @@ namespace KinectOmniSuite.Views
             this.InitializeComponent();
             this.Loaded += this.OnLoaded;
             this.DataContextChanged += (s, e) => this.TryWireViewModel();
+        }
+
+        public void EnsureLoadedForVerification()
+        {
+            if (this.assetPack == null)
+            {
+                this.LoadAnatomyPack();
+            }
+        }
+
+        public void ApplyBodyFrameForRender(BodyFrameData body)
+        {
+            this.EnsureLoadedForVerification();
+            this.latestBody = body;
+            this.UpdateReadouts(body);
+            this.Update3DAnatomy(body);
+            this.Draw2DOverlay(body);
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
@@ -87,8 +113,8 @@ namespace KinectOmniSuite.Views
 
                 this.Build3DScene();
                 this.MeshStatusText.Text = string.Format(
-                    "  |  {0} HEAD/HAND + {1} BODY SEGMENTS ({2:N0} TRIS)",
-                    this.assetPack.HeadAndHandMeshes.Count,
+                    "  |  {0} HEAD + {1} BODY SEGMENTS ({2:N0} TRIS)",
+                    this.headModels.Count,
                     this.assetPack.BodySegmentMeshes.Count,
                     this.assetPack.TotalBodyTriangles);
             }
@@ -104,20 +130,17 @@ namespace KinectOmniSuite.Views
             this.headTransformGroup = new Transform3DGroup();
             this.headGroup3D.Transform = this.headTransformGroup;
 
-            foreach (var kv in this.assetPack.HeadAndHandMeshes)
+            // Add head meshes strictly inside-to-outside so translucent layers blend cleanly!
+            foreach (string meshName in HeadRenderOrder)
             {
-                if (kv.Key.StartsWith("hand_", StringComparison.OrdinalIgnoreCase) || kv.Key == "skin")
-                {
-                    continue;
-                }
+                if (!this.assetPack.HeadAndHandMeshes.TryGetValue(meshName, out var meshData)) continue;
 
-                var mesh = ToWpfMesh(kv.Value);
-                var model = new GeometryModel3D(mesh, this.CreateAnatomyMaterial(kv.Value.Layer, false));
-                model.BackMaterial = model.Material;
+                var mesh = ToWpfMesh(meshData);
+                var model = new GeometryModel3D(mesh, null);
 
-                if (kv.Key.Equals("jaw", StringComparison.OrdinalIgnoreCase))
+                if (meshName.Equals("jaw", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Hinged mandible rotation around xray-mirror's exact jawPivot!
+                    // Hinged mandible rotation around xray-mirror's exact jawPivot
                     var jp = this.assetPack.JawPivot;
                     this.jawRotation = new AxisAngleRotation3D(new Vector3D(1, 0, 0), 0);
                     var jtg = new Transform3DGroup();
@@ -127,7 +150,7 @@ namespace KinectOmniSuite.Views
                     model.Transform = jtg;
                 }
 
-                this.headModels[kv.Key] = model;
+                this.headModels[meshName] = model;
                 this.headGroup3D.Children.Add(model);
             }
             this.HeadRootVisual.Content = this.headGroup3D;
@@ -136,12 +159,11 @@ namespace KinectOmniSuite.Views
             foreach (var kv in this.assetPack.BodySegmentMeshes)
             {
                 var mesh = ToWpfMesh(kv.Value);
-                var model = new GeometryModel3D(mesh, this.CreateAnatomyMaterial("body", false));
-                model.BackMaterial = model.Material;
-                var tg = new Transform3DGroup();
-                model.Transform = tg;
+                var model = new GeometryModel3D(mesh, null);
+                var mt = new MatrixTransform3D(Matrix3D.Identity);
+                model.Transform = mt;
                 this.bodyModels[kv.Key] = model;
-                this.bodyTransforms[kv.Key] = tg;
+                this.bodyTransforms[kv.Key] = mt;
                 bodyGroup.Children.Add(model);
             }
             this.BodyRootVisual.Content = bodyGroup;
@@ -152,27 +174,37 @@ namespace KinectOmniSuite.Views
         {
             Color baseColor;
             Color glowColor;
+            double specPower = 34.0;
+            Color specColor = Color.FromArgb(0xB8, 0xEC, 0xFC, 0xFF);
+
             switch (layer)
             {
                 case "brain":
-                    baseColor = solid ? Color.FromRgb(0xE2, 0xA3, 0x9D) : Color.FromArgb(0x98, 0xFF, 0x9F, 0xC0);
-                    glowColor = Color.FromRgb(0x70, 0x20, 0x45);
+                    baseColor = solid ? Color.FromRgb(0xDC, 0x9B, 0x95) : Color.FromArgb(0xC8, 0xF5, 0x95, 0xB8);
+                    glowColor = Color.FromRgb(0x28, 0x0A, 0x16);
+                    specColor = Color.FromArgb(0x88, 0xFF, 0xD4, 0xE2);
+                    specPower = 24.0;
                     break;
                 case "muscles":
-                    baseColor = solid ? Color.FromRgb(0xB5, 0x45, 0x3C) : Color.FromArgb(0x8A, 0xFF, 0x6B, 0x5E);
-                    glowColor = Color.FromRgb(0x68, 0x18, 0x12);
+                    baseColor = solid ? Color.FromRgb(0xB5, 0x45, 0x3C) : Color.FromArgb(0x98, 0xE8, 0x5C, 0x50);
+                    glowColor = Color.FromRgb(0x26, 0x07, 0x05);
+                    specColor = Color.FromArgb(0x66, 0xFF, 0xB8, 0xAE);
+                    specPower = 20.0;
                     break;
                 case "eyes":
-                    baseColor = solid ? Color.FromRgb(0xF4, 0xF4, 0xEE) : Color.FromArgb(0xC8, 0xFF, 0xF3, 0xA8);
-                    glowColor = Color.FromRgb(0x60, 0x55, 0x15);
+                    baseColor = solid ? Color.FromRgb(0xF4, 0xF4, 0xEE) : Color.FromArgb(0xE0, 0xFF, 0xF0, 0xB0);
+                    glowColor = Color.FromRgb(0x22, 0x1E, 0x06);
+                    specColor = Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF);
+                    specPower = 48.0;
                     break;
                 case "skull":
-                    baseColor = solid ? Color.FromRgb(0xE9, 0xE2, 0xCF) : Color.FromArgb(0x9E, 0xBF, 0xE3, 0xFF);
-                    glowColor = Color.FromRgb(0x00, 0x6A, 0x80);
+                    // Sculpted ivory-cyan osteology tone with deep dark orbits & bright specular ridge highlights
+                    baseColor = solid ? Color.FromRgb(0xE6, 0xDF, 0xCC) : Color.FromArgb(0xD6, 0x9C, 0xE8, 0xFF);
+                    glowColor = Color.FromRgb(0x00, 0x16, 0x20);
                     break;
                 default: // body bones
-                    baseColor = solid ? Color.FromRgb(0xDE, 0xD8, 0xC8) : Color.FromArgb(0x88, 0x00, 0xD8, 0xFF);
-                    glowColor = Color.FromRgb(0x00, 0x58, 0x6E);
+                    baseColor = solid ? Color.FromRgb(0xDC, 0xD5, 0xC4) : Color.FromArgb(0xC8, 0x66, 0xDC, 0xFF);
+                    glowColor = Color.FromRgb(0x00, 0x12, 0x1A);
                     break;
             }
 
@@ -182,6 +214,7 @@ namespace KinectOmniSuite.Views
             {
                 group.Children.Add(new EmissiveMaterial(new SolidColorBrush(glowColor)));
             }
+            group.Children.Add(new SpecularMaterial(new SolidColorBrush(specColor), specPower));
             return group;
         }
 
@@ -195,6 +228,7 @@ namespace KinectOmniSuite.Views
 
         private void UpdateReadouts(BodyFrameData body)
         {
+            if (body == null) return;
             var a = body.JointAngles;
             this.AnglesText.Text = string.Format(
                 "L/R Elbow:    {0,5:0.0} / {1,5:0.0}°\nL/R Shoulder: {2,5:0.0} / {3,5:0.0}°\nL/R Hip:      {4,5:0.0} / {5,5:0.0}°\nL/R Knee:     {6,5:0.0} / {7,5:0.0}°\nNeck Incl.:   {8,5:0.0}°  Tilt:{9:+0.0;-0.0}°",
@@ -206,8 +240,8 @@ namespace KinectOmniSuite.Views
                 ? "⚠ INFERRED JOINTS PRESENT (AMBER)"
                 : "ALL ACTIVE JOINTS LOCKED";
             this.InferredBadge.Foreground = a.HasInferredJoints
-                ? (Brush)this.FindResource("AccentAmberBrush")
-                : (Brush)this.FindResource("StatusLockedBrush");
+                ? (Brush)this.TryFindResource("AccentAmberBrush") ?? Brushes.Orange
+                : (Brush)this.TryFindResource("StatusLockedBrush") ?? Brushes.LimeGreen;
 
             var f = body.Face;
             this.FacePoseText.Text = f.TrackSuccessful
@@ -223,13 +257,29 @@ namespace KinectOmniSuite.Views
                 : "● START CSV RECORDING";
         }
 
+        private static bool TryGetCamPoint(BodyFrameData body, JointType jt, out Point3D pt)
+        {
+            pt = default(Point3D);
+            if (!body.Joints.TryGetValue(jt, out var j)) return false;
+            if (j.TrackingState == JointTrackingState.NotTracked || j.Z < 0.35f) return false;
+
+            // Project through CoordinateMapper-calibrated RGB coordinates so 3D aligns pixel-exact with BackdropImage!
+            double x = (0.5 - j.ColorX) * 2.0 * j.Z * TanHalfHfov;
+            double y = (0.5 - j.ColorY) * 2.0 * j.Z * TanHalfVfov;
+            pt = new Point3D(x, y, j.Z);
+            return true;
+        }
+
+        private static double Clamp(double v, double lo, double hi)
+        {
+            return v < lo ? lo : (v > hi ? hi : v);
+        }
+
         private void Update3DAnatomy(BodyFrameData body)
         {
             bool showXray = this.CkXrayMirror.IsChecked == true;
             if (body == null || !body.HasTrackedSkeleton)
             {
-                // CRITICAL: Always collapse Viewport3D when no skeleton is tracked so raw unscaled
-                // origin meshes NEVER fill the camera viewport!
                 this.AnatomyViewport.Visibility = Visibility.Collapsed;
                 this.TrackingHintBanner.Visibility = Visibility.Visible;
                 if (body != null && !string.IsNullOrEmpty(body.TrackingHint))
@@ -248,20 +298,76 @@ namespace KinectOmniSuite.Views
 
             this.AnatomyViewport.Visibility = Visibility.Visible;
 
-            // 1. Update Head Anatomy (Skull + Hinged Jaw + Brain + Muscles + Eyes)
-            if (body.Joints.TryGetValue(JointType.Head, out var headJoint) &&
-                headJoint.TrackingState != JointTrackingState.NotTracked && headJoint.Z >= 0.35f)
+            bool hasHead = TryGetCamPoint(body, JointType.Head, out Point3D pHead);
+            bool hasSc = TryGetCamPoint(body, JointType.ShoulderCenter, out Point3D pSc);
+            bool hasSr = TryGetCamPoint(body, JointType.ShoulderRight, out Point3D pSr);
+            bool hasSl = TryGetCamPoint(body, JointType.ShoulderLeft, out Point3D pSl);
+            bool hasHc = TryGetCamPoint(body, JointType.HipCenter, out Point3D pHc);
+
+            // Compute robust camera-space torso orthonormal basis (Right=+X viewer-left, Up=+Y, Forward=-Z toward camera)
+            double shoulderSpan = (hasSr && hasSl) ? (pSr - pSl).Length : 0.36;
+            Vector3D torsoRight = new Vector3D(1, 0, 0);
+            if (hasSr && hasSl && shoulderSpan > 0.12)
+            {
+                torsoRight = pSr - pSl;
+                torsoRight.Normalize();
+            }
+
+            Vector3D torsoUp = new Vector3D(0, 1, 0);
+            if (hasHc && hasSc && (pSc - pHc).Length > 0.15)
+            {
+                torsoUp = pSc - pHc;
+                torsoUp.Normalize();
+            }
+            else if (hasHead && hasSc && (pHead - pSc).Length > 0.06)
+            {
+                torsoUp = pHead - pSc;
+                torsoUp.Normalize();
+            }
+
+            // Orthogonalize torsoRight against torsoUp so shoulder tilt doesn't skew the ribcage
+            Vector3D torsoForward = Vector3D.CrossProduct(torsoUp, torsoRight);
+            if (torsoForward.Length < 1e-4) torsoForward = new Vector3D(0, 0, -1);
+            else torsoForward.Normalize();
+            // Ensure sternum faces camera (-Z) when subject faces sensor
+            if (torsoForward.Z > 0.25)
+            {
+                // Keep anatomical chirality consistent
+            }
+            torsoRight = Vector3D.CrossProduct(torsoForward, torsoUp);
+            if (torsoRight.Length < 1e-4) torsoRight = new Vector3D(1, 0, 0);
+            else torsoRight.Normalize();
+
+            // Synthesize a realistic virtual HipCenter in Seated 10-Joint Mode so the ribcage & spine ALWAYS render!
+            Point3D pSpineBase = hasHc
+                ? pHc
+                : (hasSc
+                    ? pSc - torsoUp * (Clamp(shoulderSpan, 0.28, 0.44) * 1.32)
+                    : (hasHead ? pHead - torsoUp * 0.62 : new Point3D(0, 0, 1.5)));
+
+            // 1. Update Full Centered Head Anatomy (Skull + Hinged Jaw + optional Brain/Muscles/Eyes)
+            if (hasHead)
             {
                 double fitS = this.FitScaleSlider.Value;
                 double fitY = this.FitYSlider.Value;
-                double unitScale = 0.0115 * fitS; // cm -> meters
+                double unitScale = 0.0100 * fitS; // True 1 cm -> 1 m!
+
+                double pitch = body.Face.TrackSuccessful ? Clamp(body.Face.PitchDeg, -45, 45) : 0.0;
+                double yaw = body.Face.TrackSuccessful ? Clamp(body.Face.YawDeg, -65, 65) : 0.0;
+                double roll = body.Face.TrackSuccessful
+                    ? Clamp(body.Face.RollDeg, -45, 45)
+                    : (hasSc ? Clamp(Math.Atan2(-torsoUp.X, torsoUp.Y) * 180.0 / Math.PI, -30, 30) : 0.0);
 
                 this.headTransformGroup.Children.Clear();
+                // Center skull's anatomical orbit/forehead center (0, +4.0, -4.2) cm at local origin BEFORE scaling & rotating!
+                this.headTransformGroup.Children.Add(new TranslateTransform3D(0.0, -4.0, 4.2));
                 this.headTransformGroup.Children.Add(new ScaleTransform3D(unitScale, unitScale, unitScale));
-                this.headTransformGroup.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(1, 0, 0), body.Face.PitchDeg)));
-                this.headTransformGroup.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 1, 0), -body.Face.YawDeg + 180.0)));
-                this.headTransformGroup.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 0, 1), -body.Face.RollDeg)));
-                this.headTransformGroup.Children.Add(new TranslateTransform3D(-headJoint.X, headJoint.Y + fitY, headJoint.Z));
+                // Flip 180° around Y so nose/eyes (+Z in xray-mirror) face -Z toward SceneCamera!
+                this.headTransformGroup.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 1, 0), 180.0)));
+                this.headTransformGroup.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(1, 0, 0), pitch)));
+                this.headTransformGroup.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 1, 0), -yaw)));
+                this.headTransformGroup.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 0, 1), -roll)));
+                this.headTransformGroup.Children.Add(new TranslateTransform3D(pHead.X, pHead.Y + fitY, pHead.Z));
 
                 if (this.jawRotation != null)
                 {
@@ -274,98 +380,239 @@ namespace KinectOmniSuite.Views
                 this.headTransformGroup.Children.Add(new ScaleTransform3D(0, 0, 0));
             }
 
-            // 2. Articulate ALL 14 REAL BodyParts3D Post-Cranial Segments onto Kinect's 20 joints!
-            this.PlaceSegmentBetween("TorsoRibcageSpine", body, JointType.HipCenter, JointType.ShoulderCenter, 0.85);
-            this.PlaceSegmentBetween("PelvisSacrum", body, JointType.HipCenter, JointType.Spine, 1.0);
-            this.PlaceSegmentBetween("ShoulderLeft", body, JointType.ShoulderCenter, JointType.ShoulderLeft, 1.15);
-            this.PlaceSegmentBetween("ShoulderRight", body, JointType.ShoulderCenter, JointType.ShoulderRight, 1.15);
-            this.PlaceSegmentBetween("UpperArmLeft", body, JointType.ShoulderLeft, JointType.ElbowLeft, 1.0);
-            this.PlaceSegmentBetween("UpperArmRight", body, JointType.ShoulderRight, JointType.ElbowRight, 1.0);
-            this.PlaceSegmentBetween("ForearmLeft", body, JointType.ElbowLeft, JointType.WristLeft, 1.0);
-            this.PlaceSegmentBetween("ForearmRight", body, JointType.ElbowRight, JointType.WristRight, 1.0);
-            this.PlaceSegmentBetween("ThighLeft", body, JointType.HipLeft, JointType.KneeLeft, 1.0);
-            this.PlaceSegmentBetween("ThighRight", body, JointType.HipRight, JointType.KneeRight, 1.0);
-            this.PlaceSegmentBetween("ShinLeft", body, JointType.KneeLeft, JointType.AnkleLeft, 1.0);
-            this.PlaceSegmentBetween("ShinRight", body, JointType.KneeRight, JointType.AnkleRight, 1.0);
-            this.PlaceSegmentBetween("FootLeft", body, JointType.AnkleLeft, JointType.FootLeft, 0.9);
-            this.PlaceSegmentBetween("FootRight", body, JointType.AnkleRight, JointType.FootRight, 0.9);
+            // 2. Articulate ALL 17 Camera-Facing BodyParts3D Segments (all 220 post-cranial bones!)
+            if (hasSc)
+            {
+                // Neck (cervical spine C1-C7 + hyoid)
+                if (hasHead)
+                {
+                    Point3D pSkullBase = pHead - torsoUp * 0.055;
+                    this.PlaceAnchoredSegment("NeckCervical", pSc, pSkullBase, torsoForward, 0.72, 1.30, 1.0);
+                }
+                else
+                {
+                    this.HideSegment("NeckCervical");
+                }
+
+                // Full Torso Ribcage + Sternum + Thoracic/Lumbar Spine (works in BOTH Seated 10-Joint and Standing 20-Joint!)
+                this.PlaceFrameSegment("TorsoRibcageSpine", pSpineBase, pSc, torsoRight, torsoUp, torsoForward, 0.72, 1.28);
+
+                // Clavicles (anterior) + Scapulae (posterior!) aligned to torsoUp so blades stay behind ribs
+                if (hasSr)
+                {
+                    this.PlaceClavicleSegment("ShoulderRight", pSc, pSr, torsoUp, 0.72, 1.22);
+                }
+                else this.HideSegment("ShoulderRight");
+
+                if (hasSl)
+                {
+                    this.PlaceClavicleSegment("ShoulderLeft", pSc, pSl, torsoUp, 0.72, 1.22);
+                }
+                else this.HideSegment("ShoulderLeft");
+            }
+            else
+            {
+                this.HideSegment("NeckCervical");
+                this.HideSegment("TorsoRibcageSpine");
+                this.HideSegment("ShoulderRight");
+                this.HideSegment("ShoulderLeft");
+            }
+
+            // Arms & 27-Bone Articulated Hands
+            this.PlaceJointLimb("UpperArmRight", body, JointType.ShoulderRight, JointType.ElbowRight, torsoForward, 0.70, 1.35, 1.0);
+            this.PlaceJointLimb("UpperArmLeft", body, JointType.ShoulderLeft, JointType.ElbowLeft, torsoForward, 0.70, 1.35, 1.0);
+            this.PlaceJointLimb("ForearmRight", body, JointType.ElbowRight, JointType.WristRight, torsoForward, 0.70, 1.35, 1.0);
+            this.PlaceJointLimb("ForearmLeft", body, JointType.ElbowLeft, JointType.WristLeft, torsoForward, 0.70, 1.35, 1.0);
+            this.PlaceHandSegment("HandRight", body, JointType.WristRight, JointType.HandRight, torsoForward);
+            this.PlaceHandSegment("HandLeft", body, JointType.WristLeft, JointType.HandLeft, torsoForward);
+
+            // Pelvis & Lower Body (automatically shown in Standing 20-Joint mode, cleanly collapsed in Seated Mode)
+            bool hasHr = TryGetCamPoint(body, JointType.HipRight, out Point3D pHr);
+            bool hasHl = TryGetCamPoint(body, JointType.HipLeft, out Point3D pHl);
+            if (hasHr && hasHl)
+            {
+                this.PlaceAnchoredSegment("PelvisSacrum", pHr, pHl, torsoForward, 0.72, 1.35, 1.0);
+            }
+            else
+            {
+                this.HideSegment("PelvisSacrum");
+            }
+
+            this.PlaceJointLimb("ThighRight", body, JointType.HipRight, JointType.KneeRight, torsoForward, 0.70, 1.35, 1.0);
+            this.PlaceJointLimb("ThighLeft", body, JointType.HipLeft, JointType.KneeLeft, torsoForward, 0.70, 1.35, 1.0);
+            this.PlaceJointLimb("ShinRight", body, JointType.KneeRight, JointType.AnkleRight, torsoForward, 0.70, 1.35, 1.0);
+            this.PlaceJointLimb("ShinLeft", body, JointType.KneeLeft, JointType.AnkleLeft, torsoForward, 0.70, 1.35, 1.0);
+            this.PlaceJointLimb("FootRight", body, JointType.AnkleRight, JointType.FootRight, torsoUp, 0.70, 1.35, 1.0);
+            this.PlaceJointLimb("FootLeft", body, JointType.AnkleLeft, JointType.FootLeft, torsoUp, 0.70, 1.35, 1.0);
         }
 
-        private void PlaceSegmentBetween(string segName, BodyFrameData body, JointType aType, JointType bType, double widthScale)
+        private void HideSegment(string segName)
         {
-            if (!this.bodyTransforms.TryGetValue(segName, out var tg)) return;
+            if (!this.bodyTransforms.TryGetValue(segName, out var mt)) return;
+            mt.Matrix = new Matrix3D(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1);
+        }
+
+        private void PlaceJointLimb(string segName, BodyFrameData body, JointType aType, JointType bType, Vector3D refForward, double minScale, double maxScale, double widthRatio)
+        {
+            if (!TryGetCamPoint(body, aType, out Point3D pa) || !TryGetCamPoint(body, bType, out Point3D pb))
+            {
+                this.HideSegment(segName);
+                return;
+            }
+            this.PlaceAnchoredSegment(segName, pa, pb, refForward, minScale, maxScale, widthRatio);
+        }
+
+        private void PlaceHandSegment(string segName, BodyFrameData body, JointType wristType, JointType handType, Vector3D torsoForward)
+        {
+            if (!TryGetCamPoint(body, wristType, out Point3D pWrist) || !TryGetCamPoint(body, handType, out Point3D pHand))
+            {
+                this.HideSegment(segName);
+                return;
+            }
+            Vector3D dir = pHand - pWrist;
+            double len = dir.Length;
+            if (len < 0.025)
+            {
+                this.HideSegment(segName);
+                return;
+            }
+            // Match wrist -> palm center directly (real life hand length is ~0.18m, so clamp cleanly)
+            this.PlaceAnchoredSegment(segName, pWrist, pHand, torsoForward, 0.78, 1.32, 1.0);
+        }
+
+        private void PlaceFrameSegment(string segName, Point3D pA, Point3D pB, Vector3D liveRight, Vector3D liveUp, Vector3D liveForward, double minScale, double maxScale)
+        {
+            if (!this.bodyTransforms.TryGetValue(segName, out var mt)) return;
             if (!this.assetPack.BodySegmentMeshes.TryGetValue(segName, out var seg)) return;
-            if (!body.Joints.TryGetValue(aType, out var ja) || !body.Joints.TryGetValue(bType, out var jb) ||
-                ja.TrackingState == JointTrackingState.NotTracked || jb.TrackingState == JointTrackingState.NotTracked ||
-                ja.Z < 0.35f || jb.Z < 0.35f)
-            {
-                // Collapse untracked segments (e.g., lower body in Seated 10-joint mode)
-                tg.Children.Clear();
-                tg.Children.Add(new ScaleTransform3D(0, 0, 0));
-                return;
-            }
+            if (seg.AnchorA == null || seg.AnchorB == null) { this.HideSegment(segName); return; }
 
-            var pa = new Point3D(-ja.X, ja.Y, ja.Z);
-            var pb = new Point3D(-jb.X, jb.Y, jb.Z);
-            Vector3D dir = pb - pa;
-            double boneLen = dir.Length;
-            if (boneLen < 0.02)
-            {
-                tg.Children.Clear();
-                tg.Children.Add(new ScaleTransform3D(0, 0, 0));
-                return;
-            }
+            var restA = new Point3D(seg.AnchorA[0], seg.AnchorA[1], seg.AnchorA[2]);
+            var restB = new Point3D(seg.AnchorB[0], seg.AnchorB[1], seg.AnchorB[2]);
+            Vector3D restDir = restB - restA;
+            double restLen = restDir.Length;
+            double liveLen = (pB - pA).Length;
+            if (restLen < 0.02 || liveLen < 0.05) { this.HideSegment(segName); return; }
 
-            double segLen = Math.Max(0.05, seg.Size[1]);
-            double sY = boneLen / segLen;
-            double sXZ = sY * widthScale;
+            double sY = Clamp(liveLen / restLen, minScale, maxScale);
+            double sXZ = sY;
 
-            Vector3D defaultUp = new Vector3D(0, 1, 0);
-            Vector3D normDir = dir;
-            normDir.Normalize();
-            if (segName == "PelvisSacrum")
-            {
-                sY = 0.25;
-                sXZ = 0.26;
-            }
-            else if (segName == "TorsoRibcageSpine")
-            {
-                sY = boneLen / Math.Max(0.2, seg.Size[1]) * 1.15;
-                sXZ = sY * 0.95;
-            }
-            else if (segName.StartsWith("Shoulder", StringComparison.Ordinal))
-            {
-                sY = boneLen / Math.Max(0.1, seg.Size[0]) * 1.1;
-                sXZ = sY;
-            }
+            // Row-vector matrix mapping rest (X=+1, Y=+1, Z=-1) onto (liveRight, liveUp, liveForward)
+            Vector3D rX = liveRight * sXZ;
+            Vector3D rY = liveUp * sY;
+            Vector3D rZ = -liveForward * sXZ; // rest +Z is posterior (away from camera = -liveForward)
 
-            Vector3D axis = Vector3D.CrossProduct(defaultUp, normDir);
-            double angle = Vector3D.AngleBetween(defaultUp, normDir);
+            Matrix3D m = new Matrix3D(
+                rX.X, rX.Y, rX.Z, 0,
+                rY.X, rY.Y, rY.Z, 0,
+                rZ.X, rZ.Y, rZ.Z, 0,
+                0, 0, 0, 1);
 
-            Point3D mid = new Point3D((pa.X + pb.X) * 0.5, (pa.Y + pb.Y) * 0.5, (pa.Z + pb.Z) * 0.5);
+            Point3D mappedA = m.Transform(restA);
+            m.OffsetX = pA.X - mappedA.X;
+            m.OffsetY = pA.Y - mappedA.Y;
+            m.OffsetZ = pA.Z - mappedA.Z;
+            mt.Matrix = m;
+        }
 
-            tg.Children.Clear();
-            tg.Children.Add(new TranslateTransform3D(-seg.Center[0], -seg.Center[1], -seg.Center[2]));
-            tg.Children.Add(new ScaleTransform3D(sXZ, sY, sXZ));
-            if (axis.Length > 1e-4 && !segName.StartsWith("Shoulder", StringComparison.Ordinal) && segName != "TorsoRibcageSpine" && segName != "PelvisSacrum")
-            {
-                tg.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(axis, angle)));
-            }
-            tg.Children.Add(new TranslateTransform3D(mid.X, mid.Y, mid.Z));
+        private void PlaceClavicleSegment(string segName, Point3D pA, Point3D pB, Vector3D liveUp, double minScale, double maxScale)
+        {
+            if (!this.bodyTransforms.TryGetValue(segName, out var mt)) return;
+            if (!this.assetPack.BodySegmentMeshes.TryGetValue(segName, out var seg)) return;
+            if (seg.AnchorA == null || seg.AnchorB == null) { this.HideSegment(segName); return; }
+
+            var restA = new Point3D(seg.AnchorA[0], seg.AnchorA[1], seg.AnchorA[2]);
+            var restB = new Point3D(seg.AnchorB[0], seg.AnchorB[1], seg.AnchorB[2]);
+            Vector3D restAxis = restB - restA;
+            Vector3D liveAxis = pB - pA;
+            double restLen = restAxis.Length;
+            double liveLen = liveAxis.Length;
+            if (restLen < 0.02 || liveLen < 0.03) { this.HideSegment(segName); return; }
+
+            double s = Clamp(liveLen / restLen, minScale, maxScale);
+            mt.Matrix = BuildAnchoredMatrix(restA, restAxis, new Vector3D(0, 1, 0), pA, liveAxis, liveUp, s, s);
+        }
+
+        private void PlaceAnchoredSegment(string segName, Point3D pA, Point3D pB, Vector3D refForward, double minScale, double maxScale, double widthRatio)
+        {
+            if (!this.bodyTransforms.TryGetValue(segName, out var mt)) return;
+            if (!this.assetPack.BodySegmentMeshes.TryGetValue(segName, out var seg)) return;
+            if (seg.AnchorA == null || seg.AnchorB == null) { this.HideSegment(segName); return; }
+
+            var restA = new Point3D(seg.AnchorA[0], seg.AnchorA[1], seg.AnchorA[2]);
+            var restB = new Point3D(seg.AnchorB[0], seg.AnchorB[1], seg.AnchorB[2]);
+            Vector3D restAxis = restB - restA;
+            Vector3D liveAxis = pB - pA;
+            double restLen = restAxis.Length;
+            double liveLen = liveAxis.Length;
+            if (restLen < 0.015 || liveLen < 0.02) { this.HideSegment(segName); return; }
+
+            double sLen = Clamp(liveLen / restLen, minScale, maxScale);
+            double sPerp = sLen * widthRatio;
+            mt.Matrix = BuildAnchoredMatrix(restA, restAxis, new Vector3D(0, 0, -1), pA, liveAxis, refForward, sLen, sPerp);
+        }
+
+        private static Matrix3D BuildAnchoredMatrix(
+            Point3D restA, Vector3D restAxisRaw, Vector3D restHintRaw,
+            Point3D liveA, Vector3D liveAxisRaw, Vector3D liveHintRaw,
+            double scaleAxis, double scalePerp)
+        {
+            Vector3D uRest = restAxisRaw; uRest.Normalize();
+            Vector3D vRest = Vector3D.CrossProduct(uRest, restHintRaw);
+            if (vRest.Length < 1e-4) vRest = Vector3D.CrossProduct(uRest, new Vector3D(1, 0, 0));
+            if (vRest.Length < 1e-4) vRest = Vector3D.CrossProduct(uRest, new Vector3D(0, 1, 0));
+            vRest.Normalize();
+            Vector3D wRest = Vector3D.CrossProduct(uRest, vRest); wRest.Normalize();
+
+            Vector3D uLive = liveAxisRaw; uLive.Normalize();
+            Vector3D vLive = Vector3D.CrossProduct(uLive, liveHintRaw);
+            if (vLive.Length < 1e-4) vLive = Vector3D.CrossProduct(uLive, new Vector3D(1, 0, 0));
+            if (vLive.Length < 1e-4) vLive = Vector3D.CrossProduct(uLive, new Vector3D(0, 1, 0));
+            vLive.Normalize();
+            Vector3D wLive = Vector3D.CrossProduct(uLive, vLive); wLive.Normalize();
+
+            // Build orthonormal rotation R such that row-vector transform v * R maps (uRest, vRest, wRest) -> (scaleAxis*uLive, scalePerp*vLive, scalePerp*wLive)
+            Vector3D sU = uLive * scaleAxis;
+            Vector3D sV = vLive * scalePerp;
+            Vector3D sW = wLive * scalePerp;
+
+            // R = B_rest^T * B_live (row-vector convention: uRest * R = sU)
+            double m11 = uRest.X * sU.X + vRest.X * sV.X + wRest.X * sW.X;
+            double m12 = uRest.X * sU.Y + vRest.X * sV.Y + wRest.X * sW.Y;
+            double m13 = uRest.X * sU.Z + vRest.X * sV.Z + wRest.X * sW.Z;
+
+            double m21 = uRest.Y * sU.X + vRest.Y * sV.X + wRest.Y * sW.X;
+            double m22 = uRest.Y * sU.Y + vRest.Y * sV.Y + wRest.Y * sW.Y;
+            double m23 = uRest.Y * sU.Z + vRest.Y * sV.Z + wRest.Y * sW.Z;
+
+            double m31 = uRest.Z * sU.X + vRest.Z * sV.X + wRest.Z * sW.X;
+            double m32 = uRest.Z * sU.Y + vRest.Z * sV.Y + wRest.Z * sW.Y;
+            double m33 = uRest.Z * sU.Z + vRest.Z * sV.Z + wRest.Z * sW.Z;
+
+            var m = new Matrix3D(
+                m11, m12, m13, 0,
+                m21, m22, m23, 0,
+                m31, m32, m33, 0,
+                0, 0, 0, 1);
+
+            Point3D mappedA = m.Transform(restA);
+            m.OffsetX = liveA.X - mappedA.X;
+            m.OffsetY = liveA.Y - mappedA.Y;
+            m.OffsetZ = liveA.Z - mappedA.Z;
+            return m;
         }
 
         private void Draw2DOverlay(BodyFrameData body)
         {
             this.OverlayCanvas.Children.Clear();
-            double w = this.OverlayCanvas.ActualWidth;
-            double h = this.OverlayCanvas.ActualHeight;
-            if (w <= 10 || h <= 10 || !body.HasTrackedSkeleton) return;
+            double w = 640.0;
+            double h = 480.0;
+            if (body == null || !body.HasTrackedSkeleton) return;
 
             // 1. Technical Telemetry Skeleton (cyan = tracked, amber = inferred)
             if (this.CkTelemetrySkel.IsChecked == true)
             {
-                var cyan = (Brush)this.FindResource("AccentCyanBrush");
-                var amber = (Brush)this.FindResource("AccentAmberBrush");
+                var cyan = (Brush)this.TryFindResource("AccentCyanBrush") ?? Brushes.Cyan;
+                var amber = (Brush)this.TryFindResource("AccentAmberBrush") ?? Brushes.Orange;
 
                 foreach (var pair in BonePairs)
                 {
@@ -379,8 +626,8 @@ namespace KinectOmniSuite.Views
                         X2 = b.ColorX * w,
                         Y2 = b.ColorY * h,
                         Stroke = inferred ? amber : cyan,
-                        StrokeThickness = inferred ? 1.5 : 2.2,
-                        Opacity = inferred ? 0.7 : 0.9
+                        StrokeThickness = inferred ? 1.2 : 1.8,
+                        Opacity = inferred ? 0.65 : 0.85
                     };
                     if (inferred) line.StrokeDashArray = new DoubleCollection { 3, 2 };
                     this.OverlayCanvas.Children.Add(line);
@@ -392,11 +639,11 @@ namespace KinectOmniSuite.Views
                     bool inferred = j.TrackingState == JointTrackingState.Inferred;
                     var dot = new Ellipse
                     {
-                        Width = j.JointType == JointType.Head ? 10 : 7,
-                        Height = j.JointType == JointType.Head ? 10 : 7,
+                        Width = j.JointType == JointType.Head ? 8 : 5.5,
+                        Height = j.JointType == JointType.Head ? 8 : 5.5,
                         Fill = inferred ? amber : cyan,
                         Stroke = Brushes.Black,
-                        StrokeThickness = 1
+                        StrokeThickness = 0.8
                     };
                     Canvas.SetLeft(dot, j.ColorX * w - dot.Width * 0.5);
                     Canvas.SetTop(dot, j.ColorY * h - dot.Height * 0.5);
@@ -404,11 +651,16 @@ namespace KinectOmniSuite.Views
                 }
             }
 
-            // 2. Non-overlapping Left/Right Column Anatomical Labels (ported from xray-mirror drawLabels)
-            if (this.CkLabels.IsChecked == true && this.assetPack != null && body.Joints.TryGetValue(JointType.Head, out var hj))
+            // 2. Non-overlapping Left/Right Column Anatomical Labels anchored accurately to the centered skull
+            if (this.CkLabels.IsChecked == true && this.assetPack != null &&
+                body.Joints.TryGetValue(JointType.Head, out var hj) &&
+                hj.TrackingState != JointTrackingState.NotTracked && hj.Z >= 0.35f)
             {
                 double hx = hj.ColorX * w;
                 double hy = hj.ColorY * h;
+                double fitS = this.FitScaleSlider.Value;
+                double pxPerCm = (0.0100 * fitS) * (w / (2.0 * hj.Z * TanHalfHfov));
+
                 var visibleLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (this.CkSkull.IsChecked == true) visibleLayers.Add("skull");
                 if (this.CkBrain.IsChecked == true) visibleLayers.Add("brain");
@@ -416,38 +668,41 @@ namespace KinectOmniSuite.Views
                 if (this.CkEyes.IsChecked == true) visibleLayers.Add("eyes");
 
                 var labels = this.assetPack.Labels.Where(l => visibleLayers.Contains(l.Layer)).Take(12).ToList();
-                double leftY = Math.Max(42, hy - 110);
-                double rightY = Math.Max(42, hy - 110);
+                double leftY = Math.Max(34, hy - 90);
+                double rightY = Math.Max(34, hy - 90);
+                var fgBrush = (Brush)this.TryFindResource("TextPrimaryBrush") ?? Brushes.White;
+                var monoFont = (FontFamily)this.TryFindResource("MonoFont") ?? new FontFamily("Consolas");
+
                 for (int i = 0; i < labels.Count; i++)
                 {
                     var lbl = labels[i];
                     bool isLeft = i % 2 == 0;
-                    double tx = isLeft ? Math.Max(14, hx - 220) : Math.Min(w - 135, hx + 115);
+                    double tx = isLeft ? Math.Max(10, hx - 200) : Math.Min(w - 132, hx + 100);
                     double ty = isLeft ? leftY : rightY;
-                    if (isLeft) leftY += 20; else rightY += 20;
+                    if (isLeft) leftY += 18; else rightY += 18;
 
-                    double ax = hx + Math.Max(-45, Math.Min(45, lbl.AnchorX * 4.5));
-                    double ay = hy - Math.Max(-45, Math.Min(45, lbl.AnchorY * 4.5));
+                    double ax = hx + Clamp(lbl.AnchorX * pxPerCm, -65, 65);
+                    double ay = hy - Clamp((lbl.AnchorY - 4.0) * pxPerCm, -85, 85);
 
                     var leader = new Line
                     {
                         X1 = ax,
                         Y1 = ay,
-                        X2 = isLeft ? tx + 108 : tx,
-                        Y2 = ty + 8,
+                        X2 = isLeft ? tx + 114 : tx,
+                        Y2 = ty + 7,
                         Stroke = new SolidColorBrush(Color.FromArgb(0x99, 0x00, 0xE5, 0xFF)),
-                        StrokeThickness = 1
+                        StrokeThickness = 0.85
                     };
                     this.OverlayCanvas.Children.Add(leader);
 
                     var tb = new TextBlock
                     {
                         Text = lbl.Title,
-                        FontFamily = (FontFamily)this.FindResource("MonoFont"),
-                        FontSize = 9.5,
-                        Foreground = (Brush)this.FindResource("TextPrimaryBrush"),
-                        Background = new SolidColorBrush(Color.FromArgb(0xC0, 0x0B, 0x0E, 0x12)),
-                        Padding = new Thickness(4, 1, 4, 1)
+                        FontFamily = monoFont,
+                        FontSize = 8.2,
+                        Foreground = fgBrush,
+                        Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x0B, 0x0E, 0x12)),
+                        Padding = new Thickness(3, 1, 3, 1)
                     };
                     Canvas.SetLeft(tb, tx);
                     Canvas.SetTop(tb, ty);
@@ -462,14 +717,14 @@ namespace KinectOmniSuite.Views
                 double ly = body.RightHandNormY * h;
                 var ring = new Ellipse
                 {
-                    Width = 110,
-                    Height = 110,
-                    Stroke = (Brush)this.FindResource("AccentCyanBrush"),
-                    StrokeThickness = 2,
+                    Width = 96,
+                    Height = 96,
+                    Stroke = (Brush)this.TryFindResource("AccentCyanBrush") ?? Brushes.Cyan,
+                    StrokeThickness = 1.6,
                     Fill = new SolidColorBrush(Color.FromArgb(0x18, 0x00, 0xE5, 0xFF))
                 };
-                Canvas.SetLeft(ring, lx - 55);
-                Canvas.SetTop(ring, ly - 55);
+                Canvas.SetLeft(ring, lx - 48);
+                Canvas.SetTop(ring, ly - 48);
                 this.OverlayCanvas.Children.Add(ring);
             }
         }
@@ -479,20 +734,34 @@ namespace KinectOmniSuite.Views
             bool solid = this.CkSolidLook.IsChecked == true;
             foreach (var kv in this.headModels)
             {
-                string layer = this.assetPack.HeadAndHandMeshes[kv.Key].Layer;
+                if (!this.assetPack.HeadAndHandMeshes.TryGetValue(kv.Key, out var meta)) continue;
+                string layer = meta.Layer;
                 bool show = (layer == "skull" && this.CkSkull.IsChecked == true)
                     || (layer == "brain" && this.CkBrain.IsChecked == true)
                     || (layer == "muscles" && this.CkMuscles.IsChecked == true)
                     || (layer == "eyes" && this.CkEyes.IsChecked == true);
-                kv.Value.Material = show ? this.CreateAnatomyMaterial(layer, solid) : new DiffuseMaterial(Brushes.Transparent);
-                kv.Value.BackMaterial = kv.Value.Material;
+
+                // CRITICAL FIX: Set Material = null (NEVER Brushes.Transparent!) so hidden meshes
+                // do NOT write invisible pixels to the DirectX Z-buffer and punch holes in the skull!
+                if (show)
+                {
+                    var mat = this.CreateAnatomyMaterial(layer, solid);
+                    kv.Value.Material = mat;
+                    kv.Value.BackMaterial = mat;
+                }
+                else
+                {
+                    kv.Value.Material = null;
+                    kv.Value.BackMaterial = null;
+                }
             }
 
             bool showBody = this.CkBody.IsChecked == true;
+            Material bodyMat = showBody ? this.CreateAnatomyMaterial("body", solid) : null;
             foreach (var kv in this.bodyModels)
             {
-                kv.Value.Material = showBody ? this.CreateAnatomyMaterial("body", solid) : new DiffuseMaterial(Brushes.Transparent);
-                kv.Value.BackMaterial = kv.Value.Material;
+                kv.Value.Material = bodyMat;
+                kv.Value.BackMaterial = bodyMat;
             }
         }
 

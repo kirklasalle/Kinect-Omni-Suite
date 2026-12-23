@@ -137,7 +137,7 @@ namespace KinectOmniSuite.ViewModels
         private string rulerCoordText = "X: --  Y: --  Z: -- m";
         private string rulerPlayerText = "NONE";
         private string rulerStatusText = "HOVER DEPTH VIEW";
-        private string latestLogText = "[READY] Kinect Omni-Suite v1.4.0 initialized.";
+        private string latestLogText = "[READY] Kinect Omni-Suite v1.4.1 initialized.";
         private bool audioResetFlash;
 
         // Universal Camera Selector & World-Class Device Inspector (v1.3)
