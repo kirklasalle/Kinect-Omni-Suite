@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 using KinectCore.Models;
 using Microsoft.Kinect;
 using Microsoft.Kinect.Toolkit.Fusion;
@@ -32,12 +33,19 @@ namespace KinectCore.Services
     {
         private readonly object syncLock = new object();
         private ColorReconstruction volume;
+        private CameraPoseFinder poseFinder;
         private FusionFloatImageFrame depthFloatFrame;
         private FusionFloatImageFrame smoothDepthFloatFrame;
         private FusionColorImageFrame colorImageFrame;
         private FusionPointCloudImageFrame pointCloudFrame;
         private FusionColorImageFrame shadedSurfaceFrame;
         private Matrix4 worldToCameraTransform = Matrix4.Identity;
+
+        private DepthImagePixel[] depthInputBuffer;
+        private readonly int[] shadedIntBuffer = new int[640 * 480];
+        private int processingBusy;
+        private int consecutiveLostFrames;
+        private bool sensorSupportsNearMode = true;
 
         private bool isScanning;
         private bool isPaused;
@@ -161,15 +169,25 @@ namespace KinectCore.Services
             this.EmitTelemetry();
         }
 
-        public void StartScan(bool isDemoMode)
+        public void StartScan(bool isDemoMode, bool sensorSupportsNearMode = true)
         {
             lock (this.syncLock)
             {
+                this.sensorSupportsNearMode = sensorSupportsNearMode || isDemoMode;
+                if (!this.sensorSupportsNearMode && this.minDepthClip < 0.75f)
+                {
+                    this.minDepthClip = 0.75f;
+                    this.maxDepthClip = Math.Max(this.maxDepthClip, 2.2f);
+                }
+
                 this.isScanning = true;
                 this.isPaused = false;
+                this.consecutiveLostFrames = 0;
                 this.statusMessage = isDemoMode
                     ? "DEMO SIM — Synthetic volumetric reconstruction preview"
-                    : "Scanning live AMP volume — move sensor smoothly";
+                    : (this.sensorSupportsNearMode
+                        ? "Scanning live AMP volume — move sensor smoothly"
+                        : "Scanning live AMP volume (Xbox 360 Default 0.75–2.2m) — move smoothly");
             }
 
             if (!isDemoMode)
@@ -177,7 +195,7 @@ namespace KinectCore.Services
                 this.EnsureLiveVolume();
             }
 
-            this.LogMessage?.Invoke("Fusion scan started (" + this.activePreset + ").");
+            this.LogMessage?.Invoke("Fusion scan started (" + this.activePreset + ", near=" + this.sensorSupportsNearMode + ").");
             this.EmitTelemetry();
         }
 
@@ -196,12 +214,18 @@ namespace KinectCore.Services
             lock (this.syncLock)
             {
                 this.framesIntegrated = 0;
+                this.consecutiveLostFrames = 0;
                 this.alignmentEnergy = 0f;
                 this.trackingHealthy = true;
                 this.worldToCameraTransform = Matrix4.Identity;
+                this.statusMessage = "Volume reset — ready to scan";
                 if (this.volume != null)
                 {
                     try { this.volume.ResetReconstruction(Matrix4.Identity); } catch { }
+                }
+                if (this.poseFinder != null)
+                {
+                    try { this.poseFinder.ResetCameraPoseFinder(); } catch { }
                 }
             }
             this.LogMessage?.Invoke("Fusion volume reset.");
@@ -215,19 +239,54 @@ namespace KinectCore.Services
             lock (this.syncLock) { run = this.isScanning && !this.isPaused; }
             if (!run) return;
 
-            this.EnsureLiveVolume();
-            if (this.volume == null) return;
+            // Drop-if-busy guard: never stall the sensor/UI thread waiting for GPU AMP ICP!
+            if (Interlocked.Exchange(ref this.processingBusy, 1) != 0) return;
 
             try
             {
-                DepthImagePixel[] pixels = new DepthImagePixel[depthFrame.PixelDataLength];
-                depthFrame.CopyDepthImagePixelDataTo(pixels);
+                int len = depthFrame.PixelDataLength;
+                if (this.depthInputBuffer == null || this.depthInputBuffer.Length != len)
+                {
+                    this.depthInputBuffer = new DepthImagePixel[len];
+                }
+                depthFrame.CopyDepthImagePixelDataTo(this.depthInputBuffer);
+            }
+            catch
+            {
+                Interlocked.Exchange(ref this.processingBusy, 0);
+                return;
+            }
+
+            ThreadPool.QueueUserWorkItem(_ => this.ProcessQueuedDepthFrame());
+        }
+
+        private void ProcessQueuedDepthFrame()
+        {
+            try
+            {
+                bool run;
+                float minClip;
+                float maxClip;
+                bool usePoseFinder;
+                FusionRenderMode mode;
+                lock (this.syncLock)
+                {
+                    run = this.isScanning && !this.isPaused;
+                    minClip = this.minDepthClip;
+                    maxClip = this.maxDepthClip;
+                    usePoseFinder = this.poseFinderEnabled;
+                    mode = this.renderMode;
+                }
+                if (!run) return;
+
+                this.EnsureLiveVolume();
+                if (this.volume == null || this.depthInputBuffer == null) return;
 
                 this.volume.DepthToDepthFloatFrame(
-                    pixels,
+                    this.depthInputBuffer,
                     this.depthFloatFrame,
-                    this.minDepthClip,
-                    this.maxDepthClip,
+                    minClip,
+                    maxClip,
                     false);
 
                 this.volume.SmoothDepthFloatFrame(this.depthFloatFrame, this.smoothDepthFloatFrame, 1, 0.04f);
@@ -240,12 +299,6 @@ namespace KinectCore.Services
                     out energy,
                     this.worldToCameraTransform);
 
-                lock (this.syncLock)
-                {
-                    this.alignmentEnergy = energy;
-                    this.trackingHealthy = ok && energy >= 0.005f && energy <= 0.27f;
-                }
-
                 if (ok)
                 {
                     this.worldToCameraTransform = this.volume.GetCurrentWorldToCameraTransform();
@@ -254,32 +307,120 @@ namespace KinectCore.Services
                         FusionDepthProcessor.DefaultIntegrationWeight,
                         this.worldToCameraTransform);
 
+                    int integrated;
                     lock (this.syncLock)
                     {
+                        this.consecutiveLostFrames = 0;
                         this.framesIntegrated++;
+                        integrated = this.framesIntegrated;
+                        this.alignmentEnergy = energy;
+                        this.trackingHealthy = energy >= 0.002f && energy <= 0.27f;
+                        this.statusMessage = string.Format("SCANNING LIVE ({0} frames · ICP {1:0.000})", integrated, energy);
+                    }
+
+                    // Store keyframes in CameraPoseFinder every 5 integrated frames for relocalization
+                    if (usePoseFinder && this.poseFinder != null && (integrated == 1 || integrated % 5 == 0))
+                    {
+                        try
+                        {
+                            bool addedPose;
+                            bool trimmed;
+                            this.poseFinder.ProcessFrame(this.smoothDepthFloatFrame, this.colorImageFrame, this.worldToCameraTransform, energy, out addedPose, out trimmed);
+                        }
+                        catch { }
+                    }
+                }
+                else
+                {
+                    int lost;
+                    int integrated;
+                    lock (this.syncLock)
+                    {
+                        this.consecutiveLostFrames++;
+                        lost = this.consecutiveLostFrames;
+                        integrated = this.framesIntegrated;
+                        this.alignmentEnergy = energy;
+                        this.trackingHealthy = false;
+                    }
+
+                    if (lost == 1 || lost % 30 == 0)
+                    {
+                        DiagnosticTraceLogger.Instance.Write(EngineLogLevel.Warning, "FUSION",
+                            string.Format("ICP tracking lost (consecutiveLost={0}, integrated={1}, energy={2:0.000})", lost, integrated, energy));
+                    }
+
+                    bool recovered = false;
+                    if (usePoseFinder && this.poseFinder != null && this.poseFinder.GetStoredPoseCount() > 0 && lost % 5 == 0)
+                    {
+                        try
+                        {
+                            using (MatchCandidates matches = this.poseFinder.FindCameraPose(this.smoothDepthFloatFrame, this.colorImageFrame))
+                            {
+                                if (matches != null && matches.GetPoseCount() > 0)
+                                {
+                                    var poses = matches.GetMatchPoses();
+                                    float testEnergy;
+                                    if (poses != null && poses.Count > 0 &&
+                                        this.volume.AlignDepthFloatToReconstruction(this.smoothDepthFloatFrame, FusionDepthProcessor.DefaultAlignIterationCount, null, out testEnergy, poses[0]))
+                                    {
+                                        this.worldToCameraTransform = this.volume.GetCurrentWorldToCameraTransform();
+                                        recovered = true;
+                                        lock (this.syncLock)
+                                        {
+                                            this.consecutiveLostFrames = 0;
+                                            this.trackingHealthy = true;
+                                            this.alignmentEnergy = testEnergy;
+                                            this.statusMessage = string.Format("RELOCALIZED via PoseFinder! ({0} frames)", this.framesIntegrated);
+                                        }
+                                        DiagnosticTraceLogger.Instance.WriteStateTransition("FUSION", "LOST", "RELOCALIZED", "CameraPoseFinder");
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    if (!recovered)
+                    {
+                        if (lost >= 90 && integrated < 15)
+                        {
+                            this.ResetVolume();
+                            lock (this.syncLock) { this.statusMessage = "Auto-reset after tracking loss — hold steady & scan slowly"; }
+                        }
+                        else
+                        {
+                            lock (this.syncLock)
+                            {
+                                this.statusMessage = string.Format("ICP TRACKING LOST ({0}f) — Rotate slower / return to last angle (or click RESET)", lost);
+                            }
+                        }
                     }
                 }
 
                 this.volume.CalculatePointCloud(this.pointCloudFrame, this.worldToCameraTransform);
                 FusionDepthProcessor.ShadePointCloud(
                     this.pointCloudFrame, this.worldToCameraTransform,
-                    this.renderMode == FusionRenderMode.SurfaceNormals ? this.shadedSurfaceFrame : null,
-                    this.renderMode == FusionRenderMode.SurfaceNormals ? null : this.shadedSurfaceFrame);
+                    mode == FusionRenderMode.SurfaceNormals ? this.shadedSurfaceFrame : null,
+                    mode == FusionRenderMode.SurfaceNormals ? null : this.shadedSurfaceFrame);
 
-                int[] intPixels = new int[640 * 480];
-                this.shadedSurfaceFrame.CopyPixelDataTo(intPixels);
-                Buffer.BlockCopy(intPixels, 0, this.previewBgra, 0, this.previewBgra.Length);
+                this.shadedSurfaceFrame.CopyPixelDataTo(this.shadedIntBuffer);
+                Buffer.BlockCopy(this.shadedIntBuffer, 0, this.previewBgra, 0, this.previewBgra.Length);
                 this.PreviewFrameReady?.Invoke(this, this.previewBgra);
                 this.EmitTelemetry();
             }
             catch (Exception ex)
             {
+                DiagnosticTraceLogger.Instance.LogException("FUSION", "ProcessQueuedDepthFrame error", ex);
                 lock (this.syncLock)
                 {
                     this.trackingHealthy = false;
                     this.statusMessage = "Fusion warning: " + ex.Message;
                 }
                 this.EmitTelemetry();
+            }
+            finally
+            {
+                Interlocked.Exchange(ref this.processingBusy, 0);
             }
         }
 
@@ -548,10 +689,21 @@ namespace KinectCore.Services
                 this.colorImageFrame = new FusionColorImageFrame(640, 480);
                 this.pointCloudFrame = new FusionPointCloudImageFrame(640, 480);
                 this.shadedSurfaceFrame = new FusionColorImageFrame(640, 480);
-                this.statusMessage = "AMP Volume Allocated on GTX 1050 Ti";
+                try
+                {
+                    this.poseFinder = CameraPoseFinder.FusionCreateCameraPoseFinder(CameraPoseFinderParameters.Defaults);
+                    DiagnosticTraceLogger.Instance.Write(EngineLogLevel.Info, "FUSION", "CameraPoseFinder relocalization initialized.");
+                }
+                catch (Exception pfEx)
+                {
+                    this.poseFinder = null;
+                    DiagnosticTraceLogger.Instance.LogException("FUSION", "CameraPoseFinder unavailable (continuing without relocalization)", pfEx);
+                }
+                this.statusMessage = "AMP Volume Allocated on GPU";
             }
             catch (Exception ex)
             {
+                DiagnosticTraceLogger.Instance.LogException("FUSION", "EnsureLiveVolume failed", ex);
                 this.statusMessage = "AMP Volume unavailable: " + ex.Message;
                 this.LogMessage?.Invoke(this.statusMessage);
             }
@@ -587,6 +739,8 @@ namespace KinectCore.Services
 
         public void Dispose()
         {
+            this.poseFinder?.Dispose();
+            this.poseFinder = null;
             this.depthFloatFrame?.Dispose();
             this.smoothDepthFloatFrame?.Dispose();
             this.colorImageFrame?.Dispose();

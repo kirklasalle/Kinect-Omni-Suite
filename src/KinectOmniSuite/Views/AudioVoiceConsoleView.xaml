@@ -99,12 +99,16 @@
 
                             <CheckBox Content="Spoken Command Confirmations" Style="{StaticResource CockpitSwitch}" IsChecked="{Binding VoiceSpokenConfirmations, Mode=TwoWay}" />
                             <CheckBox Content="Local Ollama Conversation" Style="{StaticResource CockpitSwitch}" IsChecked="{Binding VoiceOllamaEnabled, Mode=TwoWay}" />
+                            <CheckBox Content="Ollama CPU Mode (Keeps 4 GB GPU Free)" Style="{StaticResource CockpitSwitch}" IsChecked="{Binding VoiceOllamaCpuMode, Mode=TwoWay}" />
 
                             <DockPanel Margin="0,4,0,6">
-                                <TextBlock Text="OLLAMA MODEL:" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                <TextBox Text="{Binding VoiceOllamaModel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         Background="#0B0E12" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderHairlineBrush}"
-                                         FontFamily="{StaticResource MonoFont}" FontSize="10.5" Padding="5,3" />
+                                <TextBlock Text="OLLAMA MODEL:" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" DockPanel.Dock="Left" />
+                                <Button Content="↻" Style="{StaticResource CockpitButton}" Padding="6,2" Margin="4,0,0,0" DockPanel.Dock="Right"
+                                        ToolTip="Refresh installed Ollama models" Command="{Binding RefreshOllamaModelsCommand}" />
+                                <ComboBox Style="{StaticResource CockpitComboBox}" IsEditable="True"
+                                          ItemsSource="{Binding InstalledOllamaModels}"
+                                          Text="{Binding VoiceOllamaModel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                          FontFamily="{StaticResource MonoFont}" FontSize="10.5" />
                             </DockPanel>
 
                             <TextBlock Text="TEST SPEECH / ASK COCKPIT AI" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,3" />

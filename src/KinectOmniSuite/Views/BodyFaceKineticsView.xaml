@@ -15,8 +15,8 @@
                 <!-- Live RGB Camera Layer (opacity controlled by Real-Me slider) -->
                 <Image x:Name="BackdropImage" Source="{Binding ColorBitmap}" Stretch="Uniform" Opacity="0.45" />
 
-                <!-- WPF 3D Viewport rendering REAL BodyParts3D Skull/Jaw/Brain/Muscles/Eyes/Hands + 14 Full-Body Segments -->
-                <Viewport3D x:Name="AnatomyViewport" IsHitTestVisible="False">
+                <!-- WPF 3D Viewport rendering REAL BodyParts3D Skull/Jaw/Brain/Muscles/Eyes/Hands + 14 Full-Body Segments (Hidden until skeleton locks!) -->
+                <Viewport3D x:Name="AnatomyViewport" Visibility="Collapsed" IsHitTestVisible="False">
                     <Viewport3D.Camera>
                         <PerspectiveCamera x:Name="SceneCamera" Position="0,0.05,0" LookDirection="0,0,1" UpDirection="0,1,0" FieldOfView="45.6" />
                     </Viewport3D.Camera>
@@ -45,6 +45,13 @@
                         <TextBlock x:Name="MeshStatusText" Text="  |  LOADING..." FontFamily="{StaticResource MonoFont}"
                                    FontSize="9.5" Foreground="{StaticResource TextMutedBrush}" />
                     </StackPanel>
+                </Border>
+
+                <!-- Live Tracking Guidance Banner (Visible when awaiting skeleton lock) -->
+                <Border x:Name="TrackingHintBanner" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="14,0,14,34" Padding="12,7"
+                        Background="#DD141B24" BorderBrush="{StaticResource AccentAmberBrush}" BorderThickness="1" CornerRadius="4" IsHitTestVisible="False">
+                    <TextBlock x:Name="TrackingHintText" Text="AWAITING SKELETON LOCK — Xbox 360 Kinect requires 0.85–3.5 m distance (Tilt 0° recommended)."
+                               FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{StaticResource AccentAmberBrush}" TextWrapping="Wrap" TextAlignment="Center" />
                 </Border>
 
                 <!-- Bottom Attribution Bar (CC BY-SA 2.1 JP required credit) -->

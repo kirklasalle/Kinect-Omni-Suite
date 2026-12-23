@@ -48,7 +48,8 @@ namespace KinectCore.Models
         // Full Voice Cockpit: Local Ollama conversation + confirmations
         public bool EnableOllamaChat { get; set; } = true;
         public string OllamaEndpoint { get; set; } = "http://127.0.0.1:11434";
-        public string OllamaModel { get; set; } = "llama3.2:3b";
+        public string OllamaModel { get; set; } = "gemma3:1b";
+        public bool OllamaCpuMode { get; set; } = true;
         public bool SpokenConfirmationsEnabled { get; set; } = true;
 
         // In-memory-only credentials (read from environment if configured)
@@ -70,7 +71,7 @@ namespace KinectCore.Models
         public bool ParakeetReady { get; set; }
         public string AsrBackendLabel { get; set; } = "Parakeet TDT 0.6B v3 (ONNX)";
         public string TtsBackendLabel { get; set; } = "Kokoro-82M (ONNX)";
-        public string LlmBackendLabel { get; set; } = "Ollama (llama3.2:3b)";
+        public string LlmBackendLabel { get; set; } = "Ollama (gemma3:1b)";
         public bool IsSpeaking { get; set; }
         public int LastLatencyMs { get; set; }
         public string LastUtterance { get; set; } = string.Empty;

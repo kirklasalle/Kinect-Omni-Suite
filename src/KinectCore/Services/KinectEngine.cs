@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.Serialization.Json;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -19,6 +20,7 @@ namespace KinectCore.Services
     public sealed class KinectEngine : IDisposable
     {
         private readonly object stateLock = new object();
+        private readonly object hardwareSwitchGate = new object();
         private readonly SyntheticSensorSource syntheticSource;
         private readonly TiltMotorController tiltController;
         private readonly BodyKineticsService bodyKineticsService = new BodyKineticsService();
@@ -40,6 +42,9 @@ namespace KinectCore.Services
         private readonly FpsCounter depthFpsCounter = new FpsCounter();
         private readonly FpsCounter skeletonFpsCounter = new FpsCounter();
         private int activeWorkspaceIndex = 1;
+        private bool keepBodyPipelineActive;
+        private bool keepMattePipelineActive;
+        private long lastPipelineHeartbeatTicks;
         private Skeleton[] sharedSkeletons;
         private BodyFrameData latestBodyFrame;
         private AudioTelemetryData latestAudioTelemetry;
@@ -149,9 +154,45 @@ namespace KinectCore.Services
         public string ActiveDeviceId { get { lock (this.stateLock) { return this.activeDeviceId; } } }
         public CameraDeviceProfile ActiveDeviceProfile { get { lock (this.stateLock) { return this.activeDeviceProfile; } } }
         public bool IsWebcamMode { get { lock (this.stateLock) { return this.isWebcamMode; } } }
+        public int ActiveWorkspaceIndex { get { lock (this.stateLock) { return this.activeWorkspaceIndex; } } }
+        public bool KeepBodyPipelineActive
+        {
+            get { lock (this.stateLock) { return this.keepBodyPipelineActive; } }
+            set { lock (this.stateLock) { this.keepBodyPipelineActive = value; } }
+        }
+        public bool KeepMattePipelineActive
+        {
+            get { lock (this.stateLock) { return this.keepMattePipelineActive; } }
+            set
+            {
+                lock (this.stateLock) { this.keepMattePipelineActive = value; }
+                this.RefreshLiveWorkspaceAttachments();
+            }
+        }
+
+        public Task<CameraSystemAuditReport> RefreshCameraDevicesAsync()
+        {
+            return Task.Run(() => this.RefreshCameraDevices());
+        }
+
+        public Task SetDemoModeAsync(bool enableDemo)
+        {
+            return Task.Run(() => this.SetDemoMode(enableDemo));
+        }
+
+        public Task<bool> SelectCameraDeviceAsync(string deviceId)
+        {
+            return Task.Run(() => this.SelectCameraDevice(deviceId));
+        }
+
+        public Task ApplyProfileAsync(PhysicalSetupProfile profile)
+        {
+            return Task.Run(() => this.ApplyProfile(profile));
+        }
 
         public CameraSystemAuditReport RefreshCameraDevices()
         {
+            var sw = Stopwatch.StartNew();
             CameraSystemAuditReport report = CameraDeviceInspector.InspectAll(this.ActiveDeviceId);
             lock (this.stateLock)
             {
@@ -161,6 +202,8 @@ namespace KinectCore.Services
                     this.activeDeviceProfile = report.Devices.Find(d => string.Equals(d.DeviceId, this.activeDeviceId, StringComparison.OrdinalIgnoreCase));
                 }
             }
+            sw.Stop();
+            DiagnosticTraceLogger.Instance.WritePerf("CAMERA", string.Format("InspectAll completed in {0} ms ({1} device(s))", sw.ElapsedMilliseconds, report.Devices.Count));
             this.Log(EngineLogLevel.Info, "CAMERA", report.Summary);
             this.DeviceAuditUpdated?.Invoke(this, report);
             return report;
@@ -170,65 +213,75 @@ namespace KinectCore.Services
         {
             if (string.IsNullOrWhiteSpace(deviceId)) return false;
 
-            if (string.Equals(deviceId, CameraDeviceInspector.DemoDeviceId, StringComparison.OrdinalIgnoreCase))
+            lock (this.hardwareSwitchGate)
             {
-                this.webcamSource.Stop();
-                this.audioSpeechService.DetachStandardMicrophone();
-                lock (this.stateLock) { this.isWebcamMode = false; this.activeDeviceId = CameraDeviceInspector.DemoDeviceId; }
-                this.SetDemoMode(true);
-                this.RefreshCameraDevices();
+                var sw = Stopwatch.StartNew();
+                if (string.Equals(deviceId, CameraDeviceInspector.DemoDeviceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    this.webcamSource.Stop();
+                    this.audioSpeechService.DetachStandardMicrophone();
+                    lock (this.stateLock) { this.isWebcamMode = false; this.activeDeviceId = CameraDeviceInspector.DemoDeviceId; }
+                    this.SetDemoModeCore(true);
+                    this.RefreshCameraDevices();
+                    sw.Stop();
+                    DiagnosticTraceLogger.Instance.WritePerf("SENSOR", string.Format("SelectCameraDevice(DEMO) completed in {0} ms", sw.ElapsedMilliseconds));
+                    return true;
+                }
+
+                if (deviceId.StartsWith("kinect-v1://", StringComparison.OrdinalIgnoreCase))
+                {
+                    this.webcamSource.Stop();
+                    this.audioSpeechService.DetachStandardMicrophone();
+                    this.syntheticSource.Stop();
+                    lock (this.stateLock) { this.isWebcamMode = false; this.isDemoMode = false; }
+                    bool ok = this.TryAttachConnectedLiveSensor();
+                    if (ok)
+                    {
+                        lock (this.stateLock) { this.activeDeviceId = deviceId; }
+                    }
+                    this.RefreshCameraDevices();
+                    sw.Stop();
+                    DiagnosticTraceLogger.Instance.WritePerf("SENSOR", string.Format("SelectCameraDevice(KINECT, ok={0}) completed in {1} ms", ok, sw.ElapsedMilliseconds));
+                    return ok;
+                }
+
+                // Standard RGB Webcam / Virtual Camera / Phone Bridge via DirectShow
+                this.DetachLiveSensor();
+                this.syntheticSource.Stop();
+                string err;
+                if (!this.webcamSource.Start(deviceId, out err))
+                {
+                    this.Log(EngineLogLevel.Warning, "WEBCAM", "Could not start camera: " + err);
+                    return false;
+                }
+
+                this.audioSpeechService.AttachStandardMicrophone(0);
+                CameraSystemAuditReport audit = CameraDeviceInspector.InspectAll(deviceId);
+                CameraDeviceProfile profile = audit.Devices.Find(d => string.Equals(d.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
+                string modelName = profile != null ? profile.FriendlyName : "Standard RGB Camera";
+
+                lock (this.stateLock)
+                {
+                    this.isDemoMode = false;
+                    this.isWebcamMode = true;
+                    this.activeDeviceId = deviceId;
+                    this.activeDeviceProfile = profile;
+                    this.latestDeviceAudit = audit;
+                    this.capabilities = CapabilityAndEnvironmentProbe.ProbeEnvironment();
+                    this.capabilities.SensorModelName = modelName;
+                    this.capabilities.SupportsNearMode = false;
+                    this.capabilities.SupportsInfraredEmitterToggle = false;
+                    this.capabilities.SupportsCameraSettings = profile != null && profile.Assets.SupportsManualCameraControls;
+                }
+
+                this.CapabilitiesChanged?.Invoke(this, this.Capabilities);
+                this.SetConnectionState(SensorConnectionState.Connected, "RGB Camera: " + modelName + " (No Hardware Depth)");
+                this.DeviceAuditUpdated?.Invoke(this, audit);
+                this.Log(EngineLogLevel.Info, "WEBCAM", "Switched to universal RGB camera: " + modelName);
+                sw.Stop();
+                DiagnosticTraceLogger.Instance.WritePerf("SENSOR", string.Format("SelectCameraDevice(WEBCAM '{0}') completed in {1} ms", modelName, sw.ElapsedMilliseconds));
                 return true;
             }
-
-            if (deviceId.StartsWith("kinect-v1://", StringComparison.OrdinalIgnoreCase))
-            {
-                this.webcamSource.Stop();
-                this.audioSpeechService.DetachStandardMicrophone();
-                this.syntheticSource.Stop();
-                lock (this.stateLock) { this.isWebcamMode = false; this.isDemoMode = false; }
-                bool ok = this.TryAttachConnectedLiveSensor();
-                if (ok)
-                {
-                    lock (this.stateLock) { this.activeDeviceId = deviceId; }
-                }
-                this.RefreshCameraDevices();
-                return ok;
-            }
-
-            // Standard RGB Webcam / Virtual Camera / Phone Bridge via DirectShow
-            this.DetachLiveSensor();
-            this.syntheticSource.Stop();
-            string err;
-            if (!this.webcamSource.Start(deviceId, out err))
-            {
-                this.Log(EngineLogLevel.Warning, "WEBCAM", "Could not start camera: " + err);
-                return false;
-            }
-
-            this.audioSpeechService.AttachStandardMicrophone(0);
-            CameraSystemAuditReport audit = CameraDeviceInspector.InspectAll(deviceId);
-            CameraDeviceProfile profile = audit.Devices.Find(d => string.Equals(d.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
-            string modelName = profile != null ? profile.FriendlyName : "Standard RGB Camera";
-
-            lock (this.stateLock)
-            {
-                this.isDemoMode = false;
-                this.isWebcamMode = true;
-                this.activeDeviceId = deviceId;
-                this.activeDeviceProfile = profile;
-                this.latestDeviceAudit = audit;
-                this.capabilities = CapabilityAndEnvironmentProbe.ProbeEnvironment();
-                this.capabilities.SensorModelName = modelName;
-                this.capabilities.SupportsNearMode = false;
-                this.capabilities.SupportsInfraredEmitterToggle = false;
-                this.capabilities.SupportsCameraSettings = profile != null && profile.Assets.SupportsManualCameraControls;
-            }
-
-            this.CapabilitiesChanged?.Invoke(this, this.Capabilities);
-            this.SetConnectionState(SensorConnectionState.Connected, "RGB Camera: " + modelName + " (No Hardware Depth)");
-            this.DeviceAuditUpdated?.Invoke(this, audit);
-            this.Log(EngineLogLevel.Info, "WEBCAM", "Switched to universal RGB camera: " + modelName);
-            return true;
         }
 
         private void OnWebcamFrameReady(object sender, VideoFrameBuffer frame)
@@ -242,25 +295,44 @@ namespace KinectCore.Services
 
         public void SetActiveWorkspace(int workspaceIndex)
         {
+            int prev;
             lock (this.stateLock)
             {
+                prev = this.activeWorkspaceIndex;
                 this.activeWorkspaceIndex = workspaceIndex;
             }
-
-            if (this.liveSensor != null && this.liveSensor.IsRunning)
+            if (prev != workspaceIndex)
             {
-                if (workspaceIndex == 4)
+                DiagnosticTraceLogger.Instance.WriteStateTransition("WORKSPACE", "WS" + prev, "WS" + workspaceIndex);
+            }
+            this.RefreshLiveWorkspaceAttachments();
+        }
+
+        private void RefreshLiveWorkspaceAttachments()
+        {
+            int ws;
+            bool needMatte;
+            lock (this.stateLock)
+            {
+                ws = this.activeWorkspaceIndex;
+                needMatte = this.keepMattePipelineActive;
+            }
+
+            var sensor = this.liveSensor;
+            if (sensor != null && sensor.IsRunning)
+            {
+                if (ws == 4 || needMatte)
                 {
-                    this.backgroundRemovalService.Attach(this.liveSensor);
+                    this.backgroundRemovalService.Attach(sensor);
                 }
                 else
                 {
                     this.backgroundRemovalService.Detach();
                 }
 
-                if (workspaceIndex == 6)
+                if (ws == 6)
                 {
-                    this.adaptiveInteractionService.Attach(this.liveSensor);
+                    this.adaptiveInteractionService.Attach(sensor);
                 }
                 else
                 {
@@ -330,7 +402,7 @@ namespace KinectCore.Services
                 this.started = true;
             }
 
-            this.Log(EngineLogLevel.Info, "CORE", "KinectCore v1.3.1 started. Speech runtimes: " + this.capabilities.InstalledSpeechSummary);
+            this.Log(EngineLogLevel.Info, "CORE", "KinectCore v1.4.0 started. Speech runtimes: " + this.capabilities.InstalledSpeechSummary);
 
             try
             {
@@ -373,6 +445,15 @@ namespace KinectCore.Services
 
         public void SetDemoMode(bool enableDemo)
         {
+            lock (this.hardwareSwitchGate)
+            {
+                this.SetDemoModeCore(enableDemo);
+            }
+        }
+
+        private void SetDemoModeCore(bool enableDemo)
+        {
+            var sw = Stopwatch.StartNew();
             lock (this.stateLock)
             {
                 if (this.disposed) return;
@@ -386,6 +467,7 @@ namespace KinectCore.Services
 
             if (enableDemo)
             {
+                this.webcamSource.Stop();
                 this.DetachLiveSensor();
                 this.colorFpsCounter.Reset();
                 this.depthFpsCounter.Reset();
@@ -393,6 +475,8 @@ namespace KinectCore.Services
 
                 lock (this.stateLock)
                 {
+                    this.isWebcamMode = false;
+                    this.activeDeviceId = CameraDeviceInspector.DemoDeviceId;
                     this.capabilities.SensorModelName = "Demo Sim (Synthetic Kinect v1)";
                     this.capabilities.SupportsNearMode = true;
                     this.capabilities.SupportsInfraredEmitterToggle = true;
@@ -426,39 +510,63 @@ namespace KinectCore.Services
 
                 if (!this.TryAttachConnectedLiveSensor())
                 {
+                    lock (this.stateLock) { this.activeDeviceId = string.Empty; }
                     this.capabilities = CapabilityAndEnvironmentProbe.ProbeEnvironment();
                     this.CapabilitiesChanged?.Invoke(this, this.Capabilities);
                     this.SetConnectionState(SensorConnectionState.Disconnected, "No live Kinect detected. Connect sensor or re-enable Demo Sim.");
                     this.Log(EngineLogLevel.Warning, "SENSOR", "Demo Sim stopped; no live Kinect sensor found.");
                 }
+                else
+                {
+                    var k = this.liveSensor;
+                    lock (this.stateLock)
+                    {
+                        this.activeDeviceId = "kinect-v1://" + (k != null && k.UniqueKinectId != null ? k.UniqueKinectId : "0");
+                    }
+                }
             }
+            sw.Stop();
+            DiagnosticTraceLogger.Instance.WritePerf("SENSOR", string.Format("SetDemoMode({0}) completed in {1} ms", enableDemo, sw.ElapsedMilliseconds));
         }
 
         public void ApplyProfile(PhysicalSetupProfile profile)
         {
-            ProfileConfiguration cfg = SetupProfilePresets.Get(profile);
-            bool skeletonChanged;
-
-            lock (this.stateLock)
+            lock (this.hardwareSwitchGate)
             {
-                skeletonChanged = this.skeletonEnabled != cfg.SkeletonEnabled;
-                this.activeProfile = profile;
-                this.nearModeEnabled = cfg.NearModeEnabled;
-                this.seatedModeEnabled = cfg.SeatedModeEnabled;
-                this.skeletonEnabled = cfg.SkeletonEnabled;
-                this.colorMode = cfg.ColorMode;
-                this.depthResolution = cfg.DepthResolution;
-                this.smoothingPreset = cfg.SmoothingPreset;
+                var sw = Stopwatch.StartNew();
+                ProfileConfiguration cfg = SetupProfilePresets.Get(profile);
+                bool skeletonChanged;
+                bool supportsNear;
+                int targetTilt;
 
-                this.syntheticSource.NearModeEnabled = cfg.NearModeEnabled;
-                this.syntheticSource.ColorMode = cfg.ColorMode;
-                this.syntheticSource.DepthResolution = cfg.DepthResolution;
+                lock (this.stateLock)
+                {
+                    supportsNear = this.capabilities.SupportsNearMode || this.isDemoMode;
+                    skeletonChanged = this.skeletonEnabled != cfg.SkeletonEnabled;
+                    this.activeProfile = profile;
+                    this.nearModeEnabled = cfg.NearModeEnabled && supportsNear;
+                    this.seatedModeEnabled = cfg.SeatedModeEnabled;
+                    this.skeletonEnabled = cfg.SkeletonEnabled;
+                    this.colorMode = cfg.ColorMode;
+                    this.depthResolution = cfg.DepthResolution;
+                    this.depthRenderMode = DepthRenderMode.Colorized;
+                    this.smoothingPreset = cfg.SmoothingPreset;
+
+                    // On Xbox 360 Kinect (no Near Mode), Desk sits >=0.85m back; Tilt 0° keeps head/shoulders framed!
+                    targetTilt = (!supportsNear && profile == PhysicalSetupProfile.Desk) ? 0 : cfg.RecommendedTiltAngle;
+
+                    this.syntheticSource.NearModeEnabled = this.nearModeEnabled;
+                    this.syntheticSource.ColorMode = cfg.ColorMode;
+                    this.syntheticSource.DepthResolution = cfg.DepthResolution;
+                }
+
+                this.ApplyLiveStreamConfiguration(skeletonChanged);
+                this.tiltController.RequestAngle(targetTilt);
+                sw.Stop();
+                DiagnosticTraceLogger.Instance.WritePerf("PROFILE", string.Format("ApplyProfile({0}) completed in {1} ms (Near={2}, Tilt={3}°)", profile, sw.ElapsedMilliseconds, this.nearModeEnabled, targetTilt));
+                this.Log(EngineLogLevel.Info, "PROFILE", string.Format("Switched to {0}: {1}", cfg.DisplayName, cfg.Summary));
+                this.EmitTelemetry();
             }
-
-            this.ApplyLiveStreamConfiguration(skeletonChanged);
-            this.tiltController.RequestAngle(cfg.RecommendedTiltAngle);
-            this.Log(EngineLogLevel.Info, "PROFILE", string.Format("Switched to {0}: {1}", cfg.DisplayName, cfg.Summary));
-            this.EmitTelemetry();
         }
 
         public void SetColorMode(ColorVisualMode mode)
@@ -868,8 +976,7 @@ namespace KinectCore.Services
                 }
 
                 this.audioSpeechService.Attach(sensor);
-                if (this.activeWorkspaceIndex == 4) this.backgroundRemovalService.Attach(sensor);
-                if (this.activeWorkspaceIndex == 6) this.adaptiveInteractionService.Attach(sensor);
+                this.RefreshLiveWorkspaceAttachments();
 
                 SensorCapabilities probed = CapabilityAndEnvironmentProbe.ProbeSensor(sensor);
                 int currentTilt = 0;
@@ -1281,15 +1388,25 @@ namespace KinectCore.Services
                 frame.CopyDepthImagePixelDataTo(this.liveDepthRaw);
 
                 DepthRenderMode renderMode;
-                lock (this.stateLock) { renderMode = this.depthRenderMode; }
+                int ws;
+                bool keepDepthForBridge;
+                lock (this.stateLock)
+                {
+                    renderMode = this.depthRenderMode;
+                    ws = this.activeWorkspaceIndex;
+                    keepDepthForBridge = this.keepBodyPipelineActive || this.keepMattePipelineActive;
+                }
 
                 int minMm = frame.MinDepth;
                 int maxMm = frame.MaxDepth;
                 DepthHealthMetrics health = DepthProcessor.AnalyzeDepthHealth(this.liveDepthRaw, minMm, maxMm);
-                DepthProcessor.RenderDepthToBgra32(
-                    this.liveDepthRaw, w, h, minMm, maxMm,
-                    renderMode == DepthRenderMode.CoordinateMappedOverlay ? DepthRenderMode.Colorized : renderMode,
-                    this.liveDepthBgra);
+                if (ws == 1 || keepDepthForBridge || this.superResolutionService.IsRecording)
+                {
+                    DepthProcessor.RenderDepthToBgra32(
+                        this.liveDepthRaw, w, h, minMm, maxMm,
+                        renderMode == DepthRenderMode.CoordinateMappedOverlay ? DepthRenderMode.Colorized : renderMode,
+                        this.liveDepthBgra);
+                }
 
                 this.depthFpsCounter.Tick();
                 if (!this.firstDepthLogged)
@@ -1352,33 +1469,39 @@ namespace KinectCore.Services
             int ws;
             bool washout;
             double dist;
+            bool keepBody;
+            bool keepMatte;
             Vector4 acc;
             lock (this.stateLock)
             {
                 ws = this.activeWorkspaceIndex;
                 washout = this.irWashoutWarning;
                 dist = this.primaryUserDistanceMeters;
+                keepBody = this.keepBodyPipelineActive;
+                keepMatte = this.keepMattePipelineActive;
                 acc = new Vector4 { X = this.accelX, Y = this.accelY, Z = this.accelZ };
             }
 
             bool sentryArmed = this.appliedModesService.Sentry.IsArmed;
-            if (ws != 2 && ws != 3 && ws != 4 && ws != 6 && ws != 7 && !sentryArmed) return;
+            if (ws != 2 && ws != 3 && ws != 4 && ws != 6 && ws != 7 && !sentryArmed && !keepBody && !keepMatte) return;
 
             using (ColorImageFrame cFrame = e.OpenColorImageFrame())
             using (DepthImageFrame dFrame = e.OpenDepthImageFrame())
             using (SkeletonFrame sFrame = e.OpenSkeletonFrame())
             {
-                if (ws == 2 && sFrame != null)
+                if ((ws == 2 || keepBody) && sFrame != null)
                 {
-                    this.bodyKineticsService.ProcessLiveFrames(sensor, cFrame, dFrame, sFrame, runFaceTracking: true);
+                    this.bodyKineticsService.ProcessLiveFrames(sensor, cFrame, dFrame, sFrame, runFaceTracking: (ws == 2 || keepBody));
                 }
-                else if (ws == 3 && dFrame != null)
+
+                if ((ws == 4 || keepMatte) && (dFrame != null || cFrame != null || sFrame != null))
+                {
+                    this.backgroundRemovalService.ProcessLive(sensor, dFrame, cFrame, sFrame);
+                }
+
+                if (ws == 3 && dFrame != null)
                 {
                     this.fusionService.ProcessLiveDepth(dFrame);
-                }
-                else if (ws == 4)
-                {
-                    this.backgroundRemovalService.ProcessLive(dFrame, cFrame, sFrame);
                 }
                 else if (ws == 6 && dFrame != null)
                 {
@@ -1394,7 +1517,7 @@ namespace KinectCore.Services
                 }
                 else if (ws == 7 || sentryArmed)
                 {
-                    if (ws == 7 && sFrame != null &&
+                    if (ws == 7 && !keepBody && sFrame != null &&
                         (this.appliedModesService.ActiveMode == AppliedModeKind.DeskCompanion ||
                          this.appliedModesService.ActiveMode == AppliedModeKind.RehabKinetics))
                     {
@@ -1476,23 +1599,27 @@ namespace KinectCore.Services
 
             int ws;
             bool washout;
+            bool keepBody;
+            bool keepMatte;
             lock (this.stateLock)
             {
                 ws = this.activeWorkspaceIndex;
                 washout = this.irWashoutWarning;
+                keepBody = this.keepBodyPipelineActive;
+                keepMatte = this.keepMattePipelineActive;
             }
 
-            if (ws == 2)
+            if (ws == 2 || keepBody)
             {
                 this.bodyKineticsService.GenerateSyntheticBodyFrame(0.033);
             }
-            else if (ws == 3)
-            {
-                this.fusionService.PollSyntheticPreview(0.033);
-            }
-            else if (ws == 4)
+            if (ws == 4 || keepMatte)
             {
                 this.backgroundRemovalService.ProcessSynthetic(colorFrame, depthFrame);
+            }
+            if (ws == 3)
+            {
+                this.fusionService.PollSyntheticPreview(0.033);
             }
             else if (ws == 5)
             {
@@ -1504,7 +1631,7 @@ namespace KinectCore.Services
             }
             else if (ws == 7 || this.appliedModesService.Sentry.IsArmed)
             {
-                if (ws == 7)
+                if (ws == 7 && !keepBody)
                 {
                     AppliedModeKind mode = this.appliedModesService.ActiveMode;
                     if (mode == AppliedModeKind.DeskCompanion || mode == AppliedModeKind.RehabKinetics)
@@ -1576,6 +1703,29 @@ namespace KinectCore.Services
             }
 
             this.EmitTelemetry();
+
+            // Emit compact pipeline performance heartbeat every 10 seconds
+            long nowTicks = Stopwatch.GetTimestamp();
+            long lastBeat = Interlocked.Read(ref this.lastPipelineHeartbeatTicks);
+            if (lastBeat == 0 || (nowTicks - lastBeat) / (double)Stopwatch.Frequency >= 10.0)
+            {
+                Interlocked.Exchange(ref this.lastPipelineHeartbeatTicks, nowTicks);
+                TelemetrySnapshot snap = this.BuildTelemetrySnapshot();
+                FusionTelemetryData fus = this.fusionService.Telemetry;
+                DiagnosticTraceLogger.Instance.WritePerf("PIPELINE",
+                    string.Format("WS={0} Mode={1} State={2} RGB={3:0.0}fps Depth={4:0.0}fps Skel={5:0.0}fps Users={6} Dist={7:0.00}m RAM={8:0}MB Bridge={9} FusionFrames={10}",
+                        this.ActiveWorkspaceIndex,
+                        this.isDemoMode ? "DEMO" : (this.isWebcamMode ? "WEBCAM" : "KINECT"),
+                        snap.ConnectionState,
+                        snap.ColorFps,
+                        snap.DepthFps,
+                        snap.SkeletonFps,
+                        snap.ActiveUsers,
+                        snap.PrimaryUserDistanceMeters,
+                        snap.MemoryMb,
+                        this.keepBodyPipelineActive ? "ON" : "OFF",
+                        fus != null ? fus.FramesIntegrated : 0));
+            }
         }
 
         private void ApplyHardwareTiltAngle(int angle)

@@ -93,6 +93,9 @@ namespace KinectCore.Models
         public bool HasTrackedSkeleton { get; set; }
         public int PrimaryTrackingId { get; set; }
         public int TrackedSkeletonCount { get; set; }
+        public int PositionOnlyCount { get; set; }
+        public float NearestCandidateMeters { get; set; }
+        public string TrackingHint { get; set; }
         public Dictionary<JointType, JointPointData> Joints { get; } = new Dictionary<JointType, JointPointData>();
         public JointAngleSnapshot JointAngles { get; set; } = new JointAngleSnapshot();
         public FaceTelemetryData Face { get; set; } = new FaceTelemetryData();

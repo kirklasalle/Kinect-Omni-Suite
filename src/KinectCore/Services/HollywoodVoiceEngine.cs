@@ -55,6 +55,7 @@ namespace KinectCore.Services
         private HollywoodVoiceConfig config = new HollywoodVoiceConfig();
         private HollywoodVoiceStatus status = new HollywoodVoiceStatus();
         private SpeechSynthesizer sapiFallback;
+        private volatile bool stickyCpuFallback;
         private bool disposed;
 
         public event EventHandler<HollywoodVoiceStatus> StatusChanged;
@@ -307,56 +308,140 @@ namespace KinectCore.Services
         public async Task<string> AskOllamaAsync(string prompt, string spatialContext)
         {
             var cfg = this.Config;
+            string model = string.IsNullOrWhiteSpace(cfg.OllamaModel) ? "gemma3:1b" : cfg.OllamaModel.Trim();
             var sw = Stopwatch.StartNew();
+
+            string systemPrompt = "You are Kinect Omni-Suite's concise, crisp engineering cockpit voice assistant. Reply in 1 to 2 short spoken sentences with no markdown or emojis.";
+            if (!string.IsNullOrWhiteSpace(spatialContext))
+            {
+                systemPrompt += " Live telemetry: " + spatialContext;
+            }
+
+            string url = cfg.OllamaEndpoint.TrimEnd('/') + "/api/chat";
+            Exception firstError = null;
+            bool useCpu = cfg.OllamaCpuMode || this.stickyCpuFallback;
+
+            // Attempt 1: Compact KV cache (num_ctx=1024); defaults to CPU mode (num_gpu=0) to avoid Pascal sm_61 CUDA stalls & keep 4 GB VRAM free
             try
             {
-                string systemPrompt = "You are Kinect Omni-Suite's concise, crisp engineering cockpit voice assistant. Reply in 1 to 2 short spoken sentences with no markdown or emojis.";
-                if (!string.IsNullOrWhiteSpace(spatialContext))
+                string content = await this.CallOllamaChatOnceAsync(url, model, systemPrompt, prompt, forceCpu: useCpu, timeoutMs: useCpu ? 25000 : 12000);
+                sw.Stop();
+                lock (this.syncLock)
                 {
-                    systemPrompt += " Live telemetry: " + spatialContext;
+                    this.status.LastReply = content;
+                    this.status.StatusMessage = string.Format("Ollama {0} ({1}) replied in {2} ms", model, useCpu ? "CPU" : "GPU", sw.ElapsedMilliseconds);
                 }
+                DiagnosticTraceLogger.Instance.WritePerf("OLLAMA", string.Format("Model={0} Mode={1} Latency={2}ms", model, useCpu ? "CPU" : "GPU", sw.ElapsedMilliseconds));
+                this.EmitStatus();
+                return content;
+            }
+            catch (Exception ex)
+            {
+                firstError = ex;
+                DiagnosticTraceLogger.Instance.Write(EngineLogLevel.Warning, "OLLAMA",
+                    string.Format("Attempt 1 failed for model '{0}' (cpu={1}): {2}", model, useCpu, ex.Message));
+            }
 
-                var payload = new Dictionary<string, object>
-                {
-                    { "model", cfg.OllamaModel },
-                    { "stream", false },
-                    { "messages", new object[]
-                        {
-                            new Dictionary<string, object> { { "role", "system" }, { "content", systemPrompt } },
-                            new Dictionary<string, object> { { "role", "user" }, { "content", prompt } }
-                        }
-                    }
-                };
+            // Attempt 2: Self-healing fallback for HTTP 500 / CUDA OOM / timeout -> sticky CPU inference (num_gpu=0)
+            string msg1 = firstError != null ? firstError.Message : string.Empty;
+            bool isModelMissing = msg1.Contains("HTTP 404") || msg1.IndexOf("not found", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool isServerOom = msg1.Contains("HTTP 500") || msg1.IndexOf("memory", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                               msg1.IndexOf("cuda", StringComparison.OrdinalIgnoreCase) >= 0 || msg1.IndexOf("timed out", StringComparison.OrdinalIgnoreCase) >= 0;
 
-                string url = cfg.OllamaEndpoint.TrimEnd('/') + "/api/chat";
-                string resp = await this.PostJsonAsync(url, this.json.Serialize(payload), 25000);
-                var parsed = this.json.Deserialize<Dictionary<string, object>>(resp);
-                if (parsed != null && parsed.ContainsKey("message"))
+            if (isServerOom && !useCpu)
+            {
+                this.stickyCpuFallback = true;
+            }
+
+            if (isModelMissing)
+            {
+                var installed = await this.DiscoverOllamaModelsAsync();
+                string picked = PickBestLightweightModel(installed);
+                if (!string.IsNullOrEmpty(picked))
                 {
-                    var msgObj = parsed["message"] as Dictionary<string, object>;
-                    string content = msgObj != null && msgObj.ContainsKey("content") ? Convert.ToString(msgObj["content"]).Trim() : string.Empty;
+                    model = picked;
+                    DiagnosticTraceLogger.Instance.Write(EngineLogLevel.Info, "OLLAMA", "Configured model missing; retrying with installed model '" + model + "'.");
+                }
+            }
+
+            if ((isServerOom && !useCpu) || isModelMissing)
+            {
+                try
+                {
+                    bool retryCpu = isServerOom || useCpu;
+                    string retryNote = isServerOom ? "sticky CPU fallback (num_gpu=0)" : "model fallback";
+                    DiagnosticTraceLogger.Instance.Write(EngineLogLevel.Info, "OLLAMA", string.Format("Retrying Ollama '{0}' using {1}...", model, retryNote));
+                    string content = await this.CallOllamaChatOnceAsync(url, model, systemPrompt, prompt, forceCpu: retryCpu, timeoutMs: 30000);
                     sw.Stop();
                     lock (this.syncLock)
                     {
                         this.status.LastReply = content;
-                        this.status.StatusMessage = string.Format("Ollama {0} replied in {1} ms", cfg.OllamaModel, sw.ElapsedMilliseconds);
+                        this.status.StatusMessage = string.Format("Ollama {0} ({1}) replied in {2} ms", model, retryCpu ? "CPU" : "GPU", sw.ElapsedMilliseconds);
                     }
+                    DiagnosticTraceLogger.Instance.WritePerf("OLLAMA", string.Format("Model={0} Fallback={1} Latency={2}ms", model, retryNote, sw.ElapsedMilliseconds));
                     this.EmitStatus();
                     return content;
                 }
-            }
-            catch (Exception ex)
-            {
-                string err = "Ollama unreachable (" + ex.Message + ").";
-                lock (this.syncLock)
+                catch (Exception retryEx)
                 {
-                    this.status.LastReply = err;
-                    this.status.StatusMessage = err;
+                    firstError = retryEx;
                 }
-                this.EmitStatus();
-                return err;
+            }
+
+            string err = "Ollama error (" + (firstError != null ? firstError.Message : "unknown") + ").";
+            lock (this.syncLock)
+            {
+                this.status.LastReply = err;
+                this.status.StatusMessage = err;
+            }
+            this.EmitStatus();
+            return err;
+        }
+
+        private async Task<string> CallOllamaChatOnceAsync(string url, string model, string systemPrompt, string prompt, bool forceCpu, int timeoutMs)
+        {
+            var options = new Dictionary<string, object>
+            {
+                { "num_ctx", 1024 },
+                { "num_predict", 90 }
+            };
+            if (forceCpu)
+            {
+                options["num_gpu"] = 0;
+            }
+
+            var payload = new Dictionary<string, object>
+            {
+                { "model", model },
+                { "stream", false },
+                { "options", options },
+                { "messages", new object[]
+                    {
+                        new Dictionary<string, object> { { "role", "system" }, { "content", systemPrompt } },
+                        new Dictionary<string, object> { { "role", "user" }, { "content", prompt } }
+                    }
+                }
+            };
+
+            string resp = await this.PostJsonAsync(url, this.json.Serialize(payload), timeoutMs);
+            var parsed = this.json.Deserialize<Dictionary<string, object>>(resp);
+            if (parsed != null && parsed.ContainsKey("message"))
+            {
+                var msgObj = parsed["message"] as Dictionary<string, object>;
+                return msgObj != null && msgObj.ContainsKey("content") ? Convert.ToString(msgObj["content"]).Trim() : string.Empty;
             }
             return string.Empty;
+        }
+
+        public static string PickBestLightweightModel(List<string> installed)
+        {
+            if (installed == null || installed.Count == 0) return null;
+            string[] preferred = { "gemma3:1b", "qwen2:0.5b", "gemma3:270m", "llama3.2:3b", "llama3.2:1b" };
+            foreach (string p in preferred)
+            {
+                if (installed.Exists(m => string.Equals(m, p, StringComparison.OrdinalIgnoreCase))) return p;
+            }
+            return installed[0];
         }
 
         public async Task<bool> CheckDaemonHealthAsync()
@@ -469,6 +554,7 @@ namespace KinectCore.Services
         private void SpeakViaSapiFallback(string text, double speed)
         {
             if (this.disposed) return;
+            SpeechSynthesizer synth;
             lock (this.syncLock)
             {
                 if (this.sapiFallback == null)
@@ -476,16 +562,21 @@ namespace KinectCore.Services
                     this.sapiFallback = new SpeechSynthesizer();
                     this.sapiFallback.SetOutputToDefaultAudioDevice();
                 }
+                synth = this.sapiFallback;
                 int rate = Math.Max(-5, Math.Min(5, (int)Math.Round((speed - 1.0) * 10.0)));
-                this.sapiFallback.Rate = rate;
-                this.sapiFallback.Speak(text);
+                synth.Rate = rate;
             }
+
+            // Non-blocking async speech so UI and voice pipelines never stall for seconds!
+            synth.SpeakAsyncCancelAll();
+            synth.SpeakAsync(text);
         }
 
         private async Task<string> PostJsonAsync(string url, string jsonBody, int timeoutMs)
         {
             return await Task.Run(() =>
             {
+                var sw = Stopwatch.StartNew();
                 var req = (HttpWebRequest)WebRequest.Create(url);
                 req.Method = "POST";
                 req.ContentType = "application/json";
@@ -493,14 +584,46 @@ namespace KinectCore.Services
                 req.ReadWriteTimeout = timeoutMs;
                 byte[] bytes = Encoding.UTF8.GetBytes(jsonBody);
                 req.ContentLength = bytes.Length;
-                using (var s = req.GetRequestStream())
+                try
                 {
-                    s.Write(bytes, 0, bytes.Length);
+                    using (var s = req.GetRequestStream())
+                    {
+                        s.Write(bytes, 0, bytes.Length);
+                    }
+                    using (var resp = req.GetResponse())
+                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        return sr.ReadToEnd();
+                    }
                 }
-                using (var resp = req.GetResponse())
-                using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                catch (WebException wex)
                 {
-                    return sr.ReadToEnd();
+                    sw.Stop();
+                    int code = 0;
+                    string errBody = string.Empty;
+                    var httpResp = wex.Response as HttpWebResponse;
+                    if (httpResp != null)
+                    {
+                        code = (int)httpResp.StatusCode;
+                        try
+                        {
+                            using (var es = httpResp.GetResponseStream())
+                            {
+                                if (es != null)
+                                {
+                                    using (var esr = new StreamReader(es, Encoding.UTF8))
+                                    {
+                                        errBody = esr.ReadToEnd();
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                    DiagnosticTraceLogger.Instance.WriteHttpFailure("HTTP", "POST", url, code, string.IsNullOrWhiteSpace(errBody) ? wex.Message : errBody, sw.ElapsedMilliseconds);
+                    string summary = string.IsNullOrWhiteSpace(errBody) ? wex.Message : errBody.Replace("\r", " ").Replace("\n", " ");
+                    if (summary.Length > 200) summary = summary.Substring(0, 200) + "...";
+                    throw new InvalidOperationException(code > 0 ? string.Format("HTTP {0}: {1}", code, summary) : summary, wex);
                 }
             });
         }

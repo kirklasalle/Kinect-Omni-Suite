@@ -19,7 +19,7 @@ namespace KinectCore.Tests
 
         private static int Main()
         {
-            Console.WriteLine("=== Kinect Omni-Suite — KinectCore Unit Tests (v1.3.0) ===");
+            Console.WriteLine("=== Kinect Omni-Suite — KinectCore Unit Tests (v1.4.0) ===");
             RunTest("SetupProfilePresets_DeskFullRoomAndScan", TestSetupProfilePresets);
             RunTest("TiltMotorController_ClampingAndCoalescing", TestTiltMotorController);
             RunTest("DepthProcessor_RenderModesAndRuler", TestDepthProcessor);
@@ -53,6 +53,9 @@ namespace KinectCore.Tests
             RunTest("CameraInspector_AuditReportAndJsonExport", TestCameraInspectorAuditExport);
             RunTest("KinectBridge_DevicesApiAndMcpTool13InspectCameras", TestBridgeDevicesAndMcp13);
             RunTest("DiagnosticTraceLogger_WritesStructuredLogAndExceptions", TestDiagnosticTraceLogger);
+            RunTest("DiagnosticTraceLogger_AsyncQueueFlushAndPerfHelpers", TestDiagnosticTracePerfAndHttpHelpers);
+            RunTest("HollywoodVoice_LightweightModelPicker", TestHollywoodVoiceLightweightPicker);
+            RunTest("KinectBridge_KeepsBodyAndMatteActiveOnWorkspace8", TestBridgeKeepsBodyAndMatteActive);
 
             Console.WriteLine();
             Console.WriteLine("RESULTS: {0} passed, {1} failed", passed, failed);
@@ -736,20 +739,83 @@ namespace KinectCore.Tests
             string tempLogs = Path.Combine(Path.GetTempPath(), "KinectTraceTest_" + Guid.NewGuid().ToString("N"));
             try
             {
-                var logger = new DiagnosticTraceLogger(tempLogs);
-                logger.WriteStartupBanner("v1.3.1-test");
-                logger.Write(EngineLogLevel.Info, "TEST", "Trace entry ok");
-                logger.LogException("TEST", "Simulated failure", new InvalidOperationException("Boom"));
+                using (var logger = new DiagnosticTraceLogger(tempLogs))
+                {
+                    logger.WriteStartupBanner("v1.4.0-test");
+                    logger.Write(EngineLogLevel.Info, "TEST", "Trace entry ok");
+                    logger.LogException("TEST", "Simulated failure", new InvalidOperationException("Boom"));
+                    logger.Flush(2000);
 
-                Assert(File.Exists(logger.LatestLogPath), "Latest trace log must be created.");
-                string content = File.ReadAllText(logger.LatestLogPath);
-                Assert(content.Contains("v1.3.1-test") && content.Contains("Trace entry ok") && content.Contains("InvalidOperationException") && content.Contains("Boom"),
-                    "Trace log must contain banner, info line, exception type, and message.");
-                Assert(logger.GetRecentLines(10).Length >= 2, "Recent lines buffer must retain written entries.");
+                    Assert(File.Exists(logger.LatestLogPath), "Latest trace log must be created.");
+                    string content = File.ReadAllText(logger.LatestLogPath);
+                    Assert(content.Contains("v1.4.0-test") && content.Contains("Trace entry ok") && content.Contains("InvalidOperationException") && content.Contains("Boom"),
+                        "Trace log must contain banner, info line, exception type, and message.");
+                    Assert(logger.GetRecentLines(10).Length >= 2, "Recent lines buffer must retain written entries.");
+                }
             }
             finally
             {
                 if (Directory.Exists(tempLogs)) Directory.Delete(tempLogs, recursive: true);
+            }
+        }
+
+        private static void TestDiagnosticTracePerfAndHttpHelpers()
+        {
+            string tempLogs = Path.Combine(Path.GetTempPath(), "KinectTracePerf_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                using (var logger = new DiagnosticTraceLogger(tempLogs))
+                {
+                    logger.WritePerf("PIPELINE", "RGB=30.0fps RAM=250MB");
+                    logger.WriteStateTransition("WORKSPACE", "WS1", "WS2", "user");
+                    logger.WriteHttpFailure("HTTP", "POST", "http://127.0.0.1:11434/api/chat", 500, "{\"error\":\"out of memory\"}", 412);
+                    logger.WriteDaemonOutput("VOICE", true, "loading kokoro onnx");
+                    logger.Flush(2000);
+
+                    string content = File.ReadAllText(logger.LatestLogPath);
+                    Assert(content.Contains("[PERF") && content.Contains("RGB=30.0fps"), "Perf entry missing.");
+                    Assert(content.Contains("[STATE") && content.Contains("WS1 -> WS2"), "State transition entry missing.");
+                    Assert(content.Contains("[HTTPERR]") && content.Contains("HTTP 500") && content.Contains("out of memory"), "HTTP error body missing.");
+                    Assert(content.Contains("VOICE-ERR") && content.Contains("loading kokoro onnx"), "Daemon output missing.");
+                    Assert(logger.DroppedLineCount == 0, "Zero lines should be dropped under normal load.");
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(tempLogs)) Directory.Delete(tempLogs, recursive: true);
+            }
+        }
+
+        private static void TestHollywoodVoiceLightweightPicker()
+        {
+            var models = new List<string> { "llama3.2:3b", "qwen2:0.5b", "gemma3:1b" };
+            Assert(HollywoodVoiceEngine.PickBestLightweightModel(models) == "gemma3:1b", "Must prefer gemma3:1b when installed.");
+            Assert(HollywoodVoiceEngine.PickBestLightweightModel(new List<string> { "custom:7b" }) == "custom:7b", "Must fallback to first installed model.");
+            Assert(HollywoodVoiceEngine.PickBestLightweightModel(new List<string>()) == null, "Empty list must return null.");
+        }
+
+        private static void TestBridgeKeepsBodyAndMatteActive()
+        {
+            using (var engine = new KinectEngine())
+            using (var bridge = new KinectBridgeServer(engine))
+            {
+                engine.SetDemoMode(true);
+                engine.SetActiveWorkspace(8);
+
+                int bodyCount = 0;
+                int matteCount = 0;
+                engine.BodyKinetics.BodyFrameReady += (s, b) => Interlocked.Increment(ref bodyCount);
+                engine.BackgroundRemoval.MatteFrameReady += (s, m) => Interlocked.Increment(ref matteCount);
+
+                Assert(bridge.Start(new BridgeConfig { Port = 18187, AllowTelemetryRead = true }), "Bridge must start on 18187.");
+                Assert(engine.KeepBodyPipelineActive && engine.KeepMattePipelineActive, "Bridge Start must enable KeepBodyPipelineActive and KeepMattePipelineActive.");
+
+                Thread.Sleep(250);
+                Assert(Volatile.Read(ref bodyCount) > 0, "Body frames must continue streaming on WS8 while Bridge is active.");
+                Assert(Volatile.Read(ref matteCount) > 0, "Matte frames must continue streaming on WS8 while Bridge is active.");
+
+                bridge.Stop();
+                Assert(!engine.KeepBodyPipelineActive && !engine.KeepMattePipelineActive, "Bridge Stop must release KeepBody/KeepMatte flags.");
             }
         }
 

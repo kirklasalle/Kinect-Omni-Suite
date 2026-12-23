@@ -159,8 +159,11 @@ namespace KinectBridge.Services
             }
 
             this.cts = new CancellationTokenSource();
+            this.engine.KeepBodyPipelineActive = true;
+            this.engine.KeepMattePipelineActive = true;
             this.statusMessage = "ONLINE — " + prefix;
             this.RecordAudit("system", "HTTP", "Start", true, "Listening on " + prefix);
+            DiagnosticTraceLogger.Instance.WriteStateTransition("BRIDGE", "OFFLINE", "ONLINE", prefix);
 
             Task.Run(() => this.AcceptLoopAsync(this.cts.Token));
             this.broadcastTimer = new Timer(this.OnBroadcastTick, null, 100, 66); // ~15 Hz WS push
@@ -195,8 +198,11 @@ namespace KinectBridge.Services
                 this.pcmClients.Clear();
             }
 
+            this.engine.KeepBodyPipelineActive = false;
+            this.engine.KeepMattePipelineActive = false;
             this.oscStreamer.Stop();
             this.statusMessage = "Bridge Offline";
+            DiagnosticTraceLogger.Instance.WriteStateTransition("BRIDGE", "ONLINE", "OFFLINE");
             this.EmitStatus();
         }
 
@@ -299,7 +305,7 @@ namespace KinectBridge.Services
             switch (norm)
             {
                 case "start":
-                    this.engine.Fusion.StartScan(this.engine.IsDemoMode);
+                    this.engine.Fusion.StartScan(this.engine.IsDemoMode, this.engine.Capabilities.SupportsNearMode || this.engine.IsDemoMode);
                     return new { ok = true, action = "start" };
                 case "pause":
                     this.engine.Fusion.TogglePause();

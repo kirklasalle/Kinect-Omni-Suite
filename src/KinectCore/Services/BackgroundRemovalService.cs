@@ -10,40 +10,99 @@ namespace KinectCore.Services
 {
     /// <summary>
     /// Workspace 4 backend: depth-keyed Green-Screen Studio wrapping BackgroundRemovedColorStream
-    /// with optional alpha-feather edge smoothing (Risk Register #17) and backdrop compositing.
+    /// with dynamic Color/Depth format matching (fixes 640x480 vs 320x240 silent crash),
+    /// instant Live Depth-Range Foreground Fallback when no skeleton is locked yet,
+    /// alpha-feather edge smoothing (Risk Register #17), and backdrop compositing.
     /// </summary>
     public sealed class BackgroundRemovalService : IDisposable
     {
         private readonly object syncLock = new object();
         private BackgroundRemovedColorStream bgStream;
         private KinectSensor attachedSensor;
+        private ColorImageFormat enabledColorFormat = ColorImageFormat.Undefined;
+        private DepthImageFormat enabledDepthFormat = DepthImageFormat.Undefined;
+        private bool bgStreamUsable;
         private int trackedSkeletonId;
         private byte[] matteBuffer;
         private byte[] compositedBuffer;
+        private byte[] fallbackColorBuffer;
+        private DepthImagePixel[] fallbackDepthPixels;
+        private ColorImagePoint[] fallbackMappedPoints;
         private Skeleton[] skeletons;
+        private long lastErrorLogUtcTicks;
+        private bool fallbackActiveLogged;
 
         public event EventHandler<MatteFrameData> MatteFrameReady;
 
         public GreenScreenBackdrop Backdrop { get; set; } = GreenScreenBackdrop.ChromaGreen;
         public double EdgeFeatherStrength { get; set; } = 0.35;
+        public int FallbackMaxDepthMm { get; set; } = 2200;
         public bool IsEnabled { get; private set; }
+        public ColorImageFormat EnabledColorFormat => this.enabledColorFormat;
+        public DepthImageFormat EnabledDepthFormat => this.enabledDepthFormat;
 
         public void Attach(KinectSensor sensor)
         {
             this.Detach();
             if (sensor == null) return;
 
-            try
+            lock (this.syncLock)
             {
                 this.attachedSensor = sensor;
-                this.bgStream = new BackgroundRemovedColorStream(sensor);
-                this.bgStream.Enable(ColorImageFormat.RgbResolution640x480Fps30, DepthImageFormat.Resolution320x240Fps30);
-                this.bgStream.BackgroundRemovedFrameReady += this.OnBackgroundRemovedFrameReady;
                 this.IsEnabled = true;
+                this.fallbackActiveLogged = false;
+                this.TryEnableBgStreamUnsafe(sensor, sensor.ColorStream.Format, sensor.DepthStream.Format);
             }
-            catch
+        }
+
+        private void TryEnableBgStreamUnsafe(KinectSensor sensor, ColorImageFormat colorFmt, DepthImageFormat depthFmt)
+        {
+            if (sensor == null) return;
+
+            // Active IR is incompatible with RGB BackgroundRemovedColorStream — use fallback cleanly.
+            if (colorFmt == ColorImageFormat.Undefined || depthFmt == DepthImageFormat.Undefined ||
+                colorFmt == ColorImageFormat.InfraredResolution640x480Fps30)
             {
-                this.IsEnabled = false;
+                this.bgStreamUsable = false;
+                return;
+            }
+
+            if (this.bgStream != null && this.bgStreamUsable &&
+                this.enabledColorFormat == colorFmt && this.enabledDepthFormat == depthFmt)
+            {
+                return;
+            }
+
+            if (this.bgStream != null)
+            {
+                try
+                {
+                    this.bgStream.BackgroundRemovedFrameReady -= this.OnBackgroundRemovedFrameReady;
+                    this.bgStream.Dispose();
+                }
+                catch { }
+                this.bgStream = null;
+            }
+
+            try
+            {
+                this.bgStream = new BackgroundRemovedColorStream(sensor);
+                this.bgStream.Enable(colorFmt, depthFmt);
+                this.bgStream.BackgroundRemovedFrameReady += this.OnBackgroundRemovedFrameReady;
+                this.enabledColorFormat = colorFmt;
+                this.enabledDepthFormat = depthFmt;
+                this.bgStreamUsable = true;
+                this.trackedSkeletonId = 0;
+                DiagnosticTraceLogger.Instance.WriteStateTransition("MATTE", "OFF", "BGSTREAM",
+                    string.Format("Enabled BackgroundRemovedColorStream ({0} + {1})", colorFmt, depthFmt));
+            }
+            catch (Exception ex)
+            {
+                this.bgStreamUsable = false;
+                this.enabledColorFormat = ColorImageFormat.Undefined;
+                this.enabledDepthFormat = DepthImageFormat.Undefined;
+                DiagnosticTraceLogger.Instance.LogException("MATTE",
+                    string.Format("BackgroundRemovedColorStream.Enable({0}, {1}) rejected — routing to live depth-range fallback", colorFmt, depthFmt), ex);
             }
         }
 
@@ -53,68 +112,205 @@ namespace KinectCore.Services
             {
                 if (this.bgStream != null)
                 {
-                    this.bgStream.BackgroundRemovedFrameReady -= this.OnBackgroundRemovedFrameReady;
-                    this.bgStream.Dispose();
+                    try
+                    {
+                        this.bgStream.BackgroundRemovedFrameReady -= this.OnBackgroundRemovedFrameReady;
+                        this.bgStream.Dispose();
+                    }
+                    catch { }
                     this.bgStream = null;
                 }
                 this.attachedSensor = null;
                 this.trackedSkeletonId = 0;
+                this.bgStreamUsable = false;
+                this.enabledColorFormat = ColorImageFormat.Undefined;
+                this.enabledDepthFormat = DepthImageFormat.Undefined;
+                this.fallbackActiveLogged = false;
                 this.IsEnabled = false;
             }
         }
 
-        public void ProcessLive(DepthImageFrame depthFrame, ColorImageFrame colorFrame, SkeletonFrame skeletonFrame)
+        public void ProcessLive(KinectSensor sensor, DepthImageFrame depthFrame, ColorImageFrame colorFrame, SkeletonFrame skeletonFrame)
         {
-            if (this.bgStream == null || !this.IsEnabled) return;
+            if (sensor == null || !this.IsEnabled) return;
+
+            bool useFallback = false;
+            int currentTrackedId = 0;
+
+            lock (this.syncLock)
+            {
+                ColorImageFormat cFmt = colorFrame != null ? colorFrame.Format : sensor.ColorStream.Format;
+                DepthImageFormat dFmt = depthFrame != null ? depthFrame.Format : sensor.DepthStream.Format;
+
+                if (cFmt != this.enabledColorFormat || dFmt != this.enabledDepthFormat)
+                {
+                    this.TryEnableBgStreamUnsafe(sensor, cFmt, dFmt);
+                }
+
+                try
+                {
+                    if (this.bgStreamUsable && this.bgStream != null)
+                    {
+                        if (depthFrame != null)
+                        {
+                            this.bgStream.ProcessDepth(depthFrame.GetRawPixelData(), depthFrame.Timestamp);
+                        }
+                        if (colorFrame != null && colorFrame.Format != ColorImageFormat.InfraredResolution640x480Fps30)
+                        {
+                            this.bgStream.ProcessColor(colorFrame.GetRawPixelData(), colorFrame.Timestamp);
+                        }
+                        if (skeletonFrame != null)
+                        {
+                            if (this.skeletons == null || this.skeletons.Length != skeletonFrame.SkeletonArrayLength)
+                            {
+                                this.skeletons = new Skeleton[skeletonFrame.SkeletonArrayLength];
+                            }
+                            skeletonFrame.CopySkeletonDataTo(this.skeletons);
+                            this.bgStream.ProcessSkeleton(this.skeletons, skeletonFrame.Timestamp);
+
+                            // Sticky single-user player selection (Risk Register #17), properly reset when user leaves!
+                            int nearestId = 0;
+                            float nearestZ = float.MaxValue;
+                            bool currentVisible = false;
+                            foreach (Skeleton sk in this.skeletons)
+                            {
+                                if (sk == null || sk.TrackingState != SkeletonTrackingState.Tracked) continue;
+                                if (sk.TrackingId == this.trackedSkeletonId && this.trackedSkeletonId != 0)
+                                {
+                                    currentVisible = true;
+                                    break;
+                                }
+                                if (sk.Position.Z < nearestZ)
+                                {
+                                    nearestZ = sk.Position.Z;
+                                    nearestId = sk.TrackingId;
+                                }
+                            }
+
+                            if (!currentVisible)
+                            {
+                                if (nearestId != 0)
+                                {
+                                    this.bgStream.SetTrackedPlayer(nearestId);
+                                    this.trackedSkeletonId = nearestId;
+                                    this.fallbackActiveLogged = false;
+                                    DiagnosticTraceLogger.Instance.WriteStateTransition("MATTE", "SEARCHING", "PLAYER #" + nearestId);
+                                }
+                                else if (this.trackedSkeletonId != 0)
+                                {
+                                    DiagnosticTraceLogger.Instance.WriteStateTransition("MATTE", "PLAYER #" + this.trackedSkeletonId, "LOST");
+                                    this.trackedSkeletonId = 0;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    this.LogRateLimitedException("ProcessLive BackgroundRemoval error", ex);
+                    this.bgStreamUsable = false;
+                }
+
+                currentTrackedId = this.trackedSkeletonId;
+                useFallback = !this.bgStreamUsable || currentTrackedId == 0;
+            }
+
+            // Instant Live Depth-Range Foreground Cutout whenever no skeleton is locked yet (or IR / fallback active)
+            if (useFallback && colorFrame != null && depthFrame != null)
+            {
+                this.EmitLiveDepthRangeFallback(sensor, colorFrame, depthFrame);
+            }
+        }
+
+        private void EmitLiveDepthRangeFallback(KinectSensor sensor, ColorImageFrame colorFrame, DepthImageFrame depthFrame)
+        {
+            if (colorFrame.Format == ColorImageFormat.InfraredResolution640x480Fps30) return;
 
             try
             {
-                if (depthFrame != null)
-                {
-                    this.bgStream.ProcessDepth(depthFrame.GetRawPixelData(), depthFrame.Timestamp);
-                }
-                if (colorFrame != null && colorFrame.Format != ColorImageFormat.InfraredResolution640x480Fps30)
-                {
-                    this.bgStream.ProcessColor(colorFrame.GetRawPixelData(), colorFrame.Timestamp);
-                }
-                if (skeletonFrame != null)
-                {
-                    if (this.skeletons == null || this.skeletons.Length != skeletonFrame.SkeletonArrayLength)
-                    {
-                        this.skeletons = new Skeleton[skeletonFrame.SkeletonArrayLength];
-                    }
-                    skeletonFrame.CopySkeletonDataTo(this.skeletons);
-                    this.bgStream.ProcessSkeleton(this.skeletons, skeletonFrame.Timestamp);
+                int cw = colorFrame.Width;
+                int ch = colorFrame.Height;
+                int dw = depthFrame.Width;
+                int dh = depthFrame.Height;
+                int dCount = dw * dh;
 
-                    // Sticky single-user player selection (Risk Register #17).
-                    int nearestId = 0;
-                    float nearestZ = float.MaxValue;
-                    bool currentVisible = false;
-                    foreach (Skeleton sk in this.skeletons)
-                    {
-                        if (sk == null || sk.TrackingState != SkeletonTrackingState.Tracked) continue;
-                        if (sk.TrackingId == this.trackedSkeletonId)
-                        {
-                            currentVisible = true;
-                            break;
-                        }
-                        if (sk.Position.Z < nearestZ)
-                        {
-                            nearestZ = sk.Position.Z;
-                            nearestId = sk.TrackingId;
-                        }
-                    }
-
-                    if (!currentVisible && nearestId != 0)
-                    {
-                        this.bgStream.SetTrackedPlayer(nearestId);
-                        this.trackedSkeletonId = nearestId;
-                    }
+                this.EnsureBuffers(cw, ch);
+                if (this.fallbackColorBuffer == null || this.fallbackColorBuffer.Length != colorFrame.PixelDataLength)
+                {
+                    this.fallbackColorBuffer = new byte[colorFrame.PixelDataLength];
                 }
+                if (this.fallbackDepthPixels == null || this.fallbackDepthPixels.Length != dCount)
+                {
+                    this.fallbackDepthPixels = new DepthImagePixel[dCount];
+                    this.fallbackMappedPoints = new ColorImagePoint[dCount];
+                }
+
+                colorFrame.CopyPixelDataTo(this.fallbackColorBuffer);
+                depthFrame.CopyDepthImagePixelDataTo(this.fallbackDepthPixels);
+
+                sensor.CoordinateMapper.MapDepthFrameToColorFrame(
+                    depthFrame.Format, this.fallbackDepthPixels, colorFrame.Format, this.fallbackMappedPoints);
+
+                // Clear alpha to 0 (transparent background), keep RGB
+                Buffer.BlockCopy(this.fallbackColorBuffer, 0, this.matteBuffer, 0, Math.Min(this.fallbackColorBuffer.Length, this.matteBuffer.Length));
+                for (int i = 3; i < this.matteBuffer.Length; i += 4)
+                {
+                    this.matteBuffer[i] = 0;
+                }
+
+                int minMm = Math.Max(400, depthFrame.MinDepth);
+                int maxMm = this.FallbackMaxDepthMm;
+                for (int di = 0; di < dCount; di++)
+                {
+                    DepthImagePixel dp = this.fallbackDepthPixels[di];
+                    bool isFg = dp.PlayerIndex > 0 || (dp.IsKnownDepth && dp.Depth >= minMm && dp.Depth <= maxMm);
+                    if (!isFg) continue;
+
+                    ColorImagePoint cp = this.fallbackMappedPoints[di];
+                    int x = cp.X;
+                    int y = cp.Y;
+                    if (x < 0 || x >= cw || y < 0 || y >= ch) continue;
+
+                    int o = (y * cw + x) * 4 + 3;
+                    this.matteBuffer[o] = 255;
+                }
+
+                if (this.EdgeFeatherStrength > 0.05)
+                {
+                    ApplyAlphaFeatherInPlace(this.matteBuffer, cw, ch, Math.Max(0.35, this.EdgeFeatherStrength));
+                }
+
+                CompositeBackdrop(this.matteBuffer, cw, ch, this.Backdrop, this.compositedBuffer);
+                if (!this.fallbackActiveLogged)
+                {
+                    this.fallbackActiveLogged = true;
+                    DiagnosticTraceLogger.Instance.WriteStateTransition("MATTE", "STANDBY", "DEPTH-FALLBACK",
+                        string.Format("Foreground window {0}-{1} mm ({2}x{3})", minMm, maxMm, cw, ch));
+                }
+
+                this.MatteFrameReady?.Invoke(this, new MatteFrameData
+                {
+                    Width = cw,
+                    Height = ch,
+                    Bgra32Pixels = this.compositedBuffer,
+                    TrackedUserId = 0,
+                    IsActive = true,
+                    StatusMessage = string.Format("LIVE DEPTH-RANGE MATTE ({0:0.0}–{1:0.0} m foreground · step back to lock Player ID)", minMm / 1000.0, maxMm / 1000.0)
+                });
             }
-            catch
+            catch (Exception ex)
             {
-                // Ignore transient stream-restart exceptions.
+                this.LogRateLimitedException("Depth-range matte fallback error", ex);
+            }
+        }
+
+        private void LogRateLimitedException(string context, Exception ex)
+        {
+            long now = DateTime.UtcNow.Ticks;
+            if (now - this.lastErrorLogUtcTicks > TimeSpan.FromSeconds(5).Ticks)
+            {
+                this.lastErrorLogUtcTicks = now;
+                DiagnosticTraceLogger.Instance.LogException("MATTE", context, ex);
             }
         }
 
@@ -168,6 +364,8 @@ namespace KinectCore.Services
             using (BackgroundRemovedColorFrame frame = e.OpenBackgroundRemovedColorFrame())
             {
                 if (frame == null) return;
+                if (this.trackedSkeletonId == 0) return;
+
                 int w = frame.Width;
                 int h = frame.Height;
                 EnsureBuffers(w, h);
@@ -186,9 +384,7 @@ namespace KinectCore.Services
                     Bgra32Pixels = this.compositedBuffer,
                     TrackedUserId = this.trackedSkeletonId,
                     IsActive = true,
-                    StatusMessage = this.trackedSkeletonId > 0
-                        ? "LIVE MATTE — Locked Player ID " + this.trackedSkeletonId
-                        : "WAITING — Step in front of sensor to lock foreground"
+                    StatusMessage = "LIVE SKELETON MATTE — Locked Player ID #" + this.trackedSkeletonId
                 });
             }
         }

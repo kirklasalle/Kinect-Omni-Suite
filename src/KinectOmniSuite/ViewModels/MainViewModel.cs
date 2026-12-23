@@ -51,6 +51,11 @@ namespace KinectOmniSuite.ViewModels
         private int colorRenderPending;
         private int depthRenderPending;
         private int telemetryPending;
+        private int bodyRenderPending;
+        private int matteRenderPending;
+        private int fusionRenderPending;
+        private int interactionRenderPending;
+        private readonly byte[] blankFrameBuffer = new byte[640 * 480 * 4];
 
         private WriteableBitmap colorBitmap;
         private WriteableBitmap depthBitmap;
@@ -132,7 +137,7 @@ namespace KinectOmniSuite.ViewModels
         private string rulerCoordText = "X: --  Y: --  Z: -- m";
         private string rulerPlayerText = "NONE";
         private string rulerStatusText = "HOVER DEPTH VIEW";
-        private string latestLogText = "[READY] Kinect Omni-Suite v1.3.1 initialized.";
+        private string latestLogText = "[READY] Kinect Omni-Suite v1.4.0 initialized.";
         private bool audioResetFlash;
 
         // Universal Camera Selector & World-Class Device Inspector (v1.3)
@@ -262,7 +267,11 @@ namespace KinectOmniSuite.ViewModels
                 catch (Exception ex) { this.LatestLogText = "[LOG] Could not open log file: " + ex.Message; }
             });
             this.ToggleInspectorCommand = new RelayCommand(() => this.IsInspectorExpanded = !this.IsInspectorExpanded);
-            this.RefreshCameraDevicesCommand = new RelayCommand(() => this.engine.RefreshCameraDevices());
+            this.RefreshCameraDevicesCommand = new RelayCommand(() =>
+            {
+                this.StatusMessage = "Refreshing camera devices...";
+                var _ = this.engine.RefreshCameraDevicesAsync();
+            });
             this.ExportDeviceAuditCommand = new RelayCommand(() =>
             {
                 try
@@ -294,7 +303,7 @@ namespace KinectOmniSuite.ViewModels
             this.StartFusionCommand = new RelayCommand(() =>
             {
                 this.SetProfile(PhysicalSetupProfile.Handheld3DScan);
-                this.engine.Fusion.StartScan(this.engine.IsDemoMode);
+                this.engine.Fusion.StartScan(this.engine.IsDemoMode, this.supportsNearMode || this.engine.IsDemoMode);
             });
             this.PauseFusionCommand = new RelayCommand(() => this.engine.Fusion.TogglePause());
             this.ResetFusionCommand = new RelayCommand(() => this.engine.Fusion.ResetVolume());
@@ -354,6 +363,7 @@ namespace KinectOmniSuite.ViewModels
 
             this.LaunchVoiceDaemonCommand = new RelayCommand(this.LaunchVoiceDaemon);
             this.CheckVoiceHealthCommand = new RelayCommand(() => { var _ = this.engine.Voice.CheckDaemonHealthAsync(); });
+            this.RefreshOllamaModelsCommand = new RelayCommand(() => { var _ = this.RefreshOllamaModelsAsync(); });
             this.VoiceSpeakTestCommand = new RelayCommand(() => this.engine.Voice.SpeakAsync(this.voiceTestPrompt));
             this.VoiceAskAiCommand = new RelayCommand(() =>
             {
@@ -410,13 +420,32 @@ namespace KinectOmniSuite.ViewModels
                 }
             });
             this.UpscaleAvailableModels = new ObservableCollection<string> { "RealESRGANx4_fp16.onnx", "realesr-general-x4v3.onnx" };
+            this.InstalledOllamaModels = new ObservableCollection<string> { "gemma3:1b", "llama3.2:3b", "qwen2:0.5b" };
 
             this.ApplyCapabilities(this.engine.Capabilities);
-            this.engine.Start(autoFallbackToDemo: true);
-            this.ApplyDeviceAudit(this.engine.LatestDeviceAudit);
-            this.isDemoMode = this.engine.IsDemoMode;
-            this.OnPropertyChanged(nameof(this.IsDemoMode));
-            this.OnPropertyChanged(nameof(this.SourceBadgeText));
+            this.StatusMessage = "Connecting to sensor in background...";
+            var _initEngine = this.InitializeEngineAsync();
+
+            // Discover local Ollama models in background so Workspace 5 dropdown is populated instantly
+            var _initOllama = this.RefreshOllamaModelsAsync();
+        }
+
+        private async System.Threading.Tasks.Task InitializeEngineAsync()
+        {
+            await System.Threading.Tasks.Task.Run(() => this.engine.Start(autoFallbackToDemo: true));
+            var _op = this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+            {
+                this.ApplyCapabilities(this.engine.Capabilities);
+                this.ApplyDeviceAudit(this.engine.LatestDeviceAudit);
+                this.isDemoMode = this.engine.IsDemoMode;
+                if (!this.supportsNearMode && !this.isDemoMode && this.activeProfile == PhysicalSetupProfile.Desk)
+                {
+                    this.tiltSliderValue = 0;
+                    this.OnPropertyChanged(nameof(this.TiltSliderValue));
+                }
+                this.OnPropertyChanged(nameof(this.IsDemoMode));
+                this.OnPropertyChanged(nameof(this.SourceBadgeText));
+            }));
         }
 
         public ObservableCollection<string> EventLogs { get; }
@@ -440,6 +469,7 @@ namespace KinectOmniSuite.ViewModels
         public Array UpscaleQualityTiers { get; } = Enum.GetValues(typeof(UpscaleQualityTier));
         public int[] UpscaleTileSizes { get; } = { 256, 384, 512 };
         public ObservableCollection<string> UpscaleAvailableModels { get; }
+        public ObservableCollection<string> InstalledOllamaModels { get; }
 
         public Array ColorModes { get; } = Enum.GetValues(typeof(ColorVisualMode));
         public Array DepthResolutions { get; } = Enum.GetValues(typeof(DepthResolutionMode));
@@ -468,8 +498,14 @@ namespace KinectOmniSuite.ViewModels
                 if (!this.suppressCameraSwitch && !string.IsNullOrEmpty(value) && !string.Equals(this.selectedCameraDeviceId, value, StringComparison.OrdinalIgnoreCase))
                 {
                     this.selectedCameraDeviceId = value;
-                    this.engine.SelectCameraDevice(value);
+                    bool targetDemo = string.Equals(value, CameraDeviceInspector.DemoDeviceId, StringComparison.OrdinalIgnoreCase);
+                    this.isDemoMode = targetDemo;
                     this.OnPropertyChanged();
+                    this.OnPropertyChanged(nameof(this.IsDemoMode));
+                    this.OnPropertyChanged(nameof(this.SourceBadgeText));
+                    this.ClearTransientBitmaps(targetDemo ? "Starting Demo Sim..." : "Switching camera device...");
+                    this.StatusMessage = "Switching camera device...";
+                    var _ = this.SwitchCameraDeviceAsync(value);
                 }
             }
         }
@@ -500,6 +536,7 @@ namespace KinectOmniSuite.ViewModels
         public ICommand RehabResetCommand { get; }
         public ICommand LaunchVoiceDaemonCommand { get; }
         public ICommand CheckVoiceHealthCommand { get; }
+        public ICommand RefreshOllamaModelsCommand { get; }
         public ICommand VoiceSpeakTestCommand { get; }
         public ICommand VoiceAskAiCommand { get; }
         public ICommand LaunchUpscaleDaemonCommand { get; }
@@ -547,6 +584,7 @@ namespace KinectOmniSuite.ViewModels
         public double VoiceSpeed { get { return this.engine.Voice.Config.SpeechSpeed; } set { var c = this.engine.Voice.Config; c.SpeechSpeed = value; this.engine.Voice.UpdateConfig(c); this.OnPropertyChanged(); } }
         public bool VoiceSpokenConfirmations { get { return this.engine.Voice.Config.SpokenConfirmationsEnabled; } set { var c = this.engine.Voice.Config; c.SpokenConfirmationsEnabled = value; this.engine.Voice.UpdateConfig(c, false); this.OnPropertyChanged(); } }
         public bool VoiceOllamaEnabled { get { return this.engine.Voice.Config.EnableOllamaChat; } set { var c = this.engine.Voice.Config; c.EnableOllamaChat = value; this.engine.Voice.UpdateConfig(c, false); this.OnPropertyChanged(); } }
+        public bool VoiceOllamaCpuMode { get { return this.engine.Voice.Config.OllamaCpuMode; } set { var c = this.engine.Voice.Config; c.OllamaCpuMode = value; this.engine.Voice.UpdateConfig(c, false); this.OnPropertyChanged(); } }
         public string VoiceOllamaModel { get { return this.engine.Voice.Config.OllamaModel; } set { var c = this.engine.Voice.Config; c.OllamaModel = value; this.engine.Voice.UpdateConfig(c, false); this.OnPropertyChanged(); } }
         public CloudVoiceProvider SelectedCloudProvider { get { return this.engine.Voice.Config.CloudProvider; } set { var c = this.engine.Voice.Config; c.CloudProvider = value; this.engine.Voice.UpdateConfig(c); this.OnPropertyChanged(); } }
         public string VoiceChatterboxUrl { get { return this.engine.Voice.Config.ChatterboxEndpoint; } set { var c = this.engine.Voice.Config; c.ChatterboxEndpoint = value; this.engine.Voice.UpdateConfig(c); this.OnPropertyChanged(); } }
@@ -797,11 +835,84 @@ namespace KinectOmniSuite.ViewModels
                 if (this.isDemoMode != value)
                 {
                     this.isDemoMode = value;
-                    this.engine.SetDemoMode(value);
                     this.OnPropertyChanged();
                     this.OnPropertyChanged(nameof(this.SourceBadgeText));
+                    this.ClearTransientBitmaps(value ? "Starting Demo Sim..." : "Switching to Live Sensor...");
+                    this.StatusMessage = value ? "Starting Demo Sim..." : "Switching to Live Sensor...";
+                    var _ = this.SwitchDemoModeAsync(value);
                 }
             }
+        }
+
+        private async System.Threading.Tasks.Task SwitchDemoModeAsync(bool enableDemo)
+        {
+            await this.engine.SetDemoModeAsync(enableDemo);
+            await this.engine.RefreshCameraDevicesAsync();
+            var _op1 = this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+            {
+                this.suppressCameraSwitch = true;
+                try
+                {
+                    this.isDemoMode = this.engine.IsDemoMode;
+                    this.selectedCameraDeviceId = this.engine.ActiveDeviceId;
+                    this.OnPropertyChanged(nameof(this.IsDemoMode));
+                    this.OnPropertyChanged(nameof(this.SourceBadgeText));
+                    this.OnPropertyChanged(nameof(this.SelectedCameraDeviceId));
+                }
+                finally { this.suppressCameraSwitch = false; }
+            }));
+        }
+
+        private async System.Threading.Tasks.Task SwitchCameraDeviceAsync(string deviceId)
+        {
+            await this.engine.SelectCameraDeviceAsync(deviceId);
+            var _op2 = this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+            {
+                this.suppressCameraSwitch = true;
+                try
+                {
+                    this.isDemoMode = this.engine.IsDemoMode;
+                    this.selectedCameraDeviceId = this.engine.ActiveDeviceId;
+                    this.OnPropertyChanged(nameof(this.IsDemoMode));
+                    this.OnPropertyChanged(nameof(this.SourceBadgeText));
+                    this.OnPropertyChanged(nameof(this.SelectedCameraDeviceId));
+                }
+                finally { this.suppressCameraSwitch = false; }
+            }));
+        }
+
+        private void ClearTransientBitmaps(string matteMessage)
+        {
+            try
+            {
+                if (this.matteBitmap != null && this.matteBitmap.PixelWidth == 640 && this.matteBitmap.PixelHeight == 480)
+                {
+                    this.matteBitmap.WritePixels(new Int32Rect(0, 0, 640, 480), this.blankFrameBuffer, 640 * 4, 0);
+                }
+                if (this.fusionBitmap != null && this.fusionBitmap.PixelWidth == 640 && this.fusionBitmap.PixelHeight == 480)
+                {
+                    this.fusionBitmap.WritePixels(new Int32Rect(0, 0, 640, 480), this.blankFrameBuffer, 640 * 4, 0);
+                }
+            }
+            catch { }
+            this.MatteStatusText = matteMessage;
+            this.latestBodyFrame = null;
+        }
+
+        private async System.Threading.Tasks.Task RefreshOllamaModelsAsync()
+        {
+            var discovered = await this.engine.Voice.DiscoverOllamaModelsAsync();
+            if (discovered == null || discovered.Count == 0) return;
+            var _op3 = this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+            {
+                string current = this.VoiceOllamaModel;
+                this.InstalledOllamaModels.Clear();
+                foreach (var m in discovered) this.InstalledOllamaModels.Add(m);
+                if (!string.IsNullOrEmpty(current) && !discovered.Contains(current))
+                {
+                    this.VoiceOllamaModel = discovered.Contains("gemma3:1b") ? "gemma3:1b" : discovered[0];
+                }
+            }));
         }
 
         public string SourceBadgeText => this.isDemoMode ? "DEMO SIM" : "LIVE USB";
@@ -1026,16 +1137,15 @@ namespace KinectOmniSuite.ViewModels
         private void SetProfile(PhysicalSetupProfile profile)
         {
             this.activeProfile = profile;
-            this.engine.ApplyProfile(profile);
-
             var cfg = SetupProfilePresets.Get(profile);
-            this.nearModeEnabled = cfg.NearModeEnabled;
+            bool allowNear = this.supportsNearMode || this.isDemoMode;
+            this.nearModeEnabled = cfg.NearModeEnabled && allowNear;
             this.seatedModeEnabled = cfg.SeatedModeEnabled;
             this.skeletonEnabled = cfg.SkeletonEnabled;
             this.colorMode = cfg.ColorMode;
             this.depthResolution = cfg.DepthResolution;
             this.smoothingPreset = cfg.SmoothingPreset;
-            this.tiltSliderValue = cfg.RecommendedTiltAngle;
+            this.tiltSliderValue = (!allowNear && profile == PhysicalSetupProfile.Desk) ? 0 : cfg.RecommendedTiltAngle;
 
             this.OnPropertyChanged(nameof(this.ActiveProfile));
             this.OnPropertyChanged(nameof(this.IsDeskProfile));
@@ -1049,6 +1159,8 @@ namespace KinectOmniSuite.ViewModels
             this.OnPropertyChanged(nameof(this.SmoothingPreset));
             this.OnPropertyChanged(nameof(this.TiltSliderValue));
             this.OnPropertyChanged(nameof(this.IsInfraredMode));
+
+            var _ = this.engine.ApplyProfileAsync(profile);
         }
 
         private void PushCameraSettings()
@@ -1083,7 +1195,7 @@ namespace KinectOmniSuite.ViewModels
             int h = frame.Height;
             byte[] src = frame.Bgra32Pixels;
 
-            this.uiDispatcher.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
             {
                 try
                 {
@@ -1110,7 +1222,7 @@ namespace KinectOmniSuite.ViewModels
             int h = frame.Height;
             byte[] src = frame.Bgra32Pixels;
 
-            this.uiDispatcher.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
             {
                 try
                 {
@@ -1237,23 +1349,39 @@ namespace KinectOmniSuite.ViewModels
         private void OnBodyFrameReady(object sender, BodyFrameData body)
         {
             this.latestBodyFrame = body;
-            this.uiDispatcher.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
+            if (Interlocked.Exchange(ref this.bodyRenderPending, 1) != 0) return;
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
             {
-                this.BodyFrameUpdated?.Invoke(this, body);
+                try
+                {
+                    this.BodyFrameUpdated?.Invoke(this, body);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref this.bodyRenderPending, 0);
+                }
             }));
         }
 
         private void OnMatteFrameReady(object sender, MatteFrameData matte)
         {
             if (matte == null || matte.Bgra32Pixels == null) return;
-            this.uiDispatcher.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
+            if (Interlocked.Exchange(ref this.matteRenderPending, 1) != 0) return;
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
             {
-                if (this.matteBitmap == null || this.matteBitmap.PixelWidth != matte.Width || this.matteBitmap.PixelHeight != matte.Height)
+                try
                 {
-                    this.MatteBitmap = new WriteableBitmap(matte.Width, matte.Height, 96, 96, PixelFormats.Bgra32, null);
+                    if (this.matteBitmap == null || this.matteBitmap.PixelWidth != matte.Width || this.matteBitmap.PixelHeight != matte.Height)
+                    {
+                        this.MatteBitmap = new WriteableBitmap(matte.Width, matte.Height, 96, 96, PixelFormats.Bgra32, null);
+                    }
+                    this.matteBitmap.WritePixels(new Int32Rect(0, 0, matte.Width, matte.Height), matte.Bgra32Pixels, matte.Width * 4, 0);
+                    this.MatteStatusText = matte.StatusMessage;
                 }
-                this.matteBitmap.WritePixels(new Int32Rect(0, 0, matte.Width, matte.Height), matte.Bgra32Pixels, matte.Width * 4, 0);
-                this.MatteStatusText = matte.StatusMessage;
+                finally
+                {
+                    Interlocked.Exchange(ref this.matteRenderPending, 0);
+                }
             }));
         }
 
@@ -1340,19 +1468,36 @@ namespace KinectOmniSuite.ViewModels
                 string exe = File.Exists(venvPy) ? venvPy : "py";
                 string args = File.Exists(venvPy) ? "\"" + script + "\"" : "-3.12 \"" + script + "\"";
 
-                this.upscaleDaemonProcess = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                var proc = new System.Diagnostics.Process
                 {
-                    FileName = exe,
-                    Arguments = args,
-                    WorkingDirectory = dir,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                });
+                    StartInfo = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = exe,
+                        Arguments = args,
+                        WorkingDirectory = dir,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        StandardOutputEncoding = System.Text.Encoding.UTF8,
+                        StandardErrorEncoding = System.Text.Encoding.UTF8
+                    }
+                };
+                proc.OutputDataReceived += (s, ev) => DiagnosticTraceLogger.Instance.WriteDaemonOutput("UPSCALE", false, ev.Data);
+                proc.ErrorDataReceived += (s, ev) => DiagnosticTraceLogger.Instance.WriteDaemonOutput("UPSCALE", true, ev.Data);
+                proc.Start();
+                proc.BeginOutputReadLine();
+                proc.BeginErrorReadLine();
+                this.upscaleDaemonProcess = proc;
+
                 this.LatestLogText = "[UPSCALE] Launching DirectML Super-Resolution Daemon...";
                 System.Threading.Tasks.Task.Run(async () =>
                 {
-                    await System.Threading.Tasks.Task.Delay(2500);
-                    await this.engine.SuperRes.CheckDaemonHealthAsync();
+                    for (int attempt = 0; attempt < 8; attempt++)
+                    {
+                        await System.Threading.Tasks.Task.Delay(1500);
+                        if (await this.engine.SuperRes.CheckDaemonHealthAsync()) break;
+                    }
                 });
             }
             catch (Exception ex)
@@ -1440,20 +1585,38 @@ namespace KinectOmniSuite.ViewModels
                 string pyExe = File.Exists(venvPy) ? venvPy : "py";
                 string args = File.Exists(venvPy) ? "\"" + scriptPath + "\"" : "-3.12 \"" + scriptPath + "\"";
 
-                this.voiceDaemonProcess = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                var proc = new System.Diagnostics.Process
                 {
-                    FileName = pyExe,
-                    Arguments = args,
-                    WorkingDirectory = daemonDir,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                });
+                    StartInfo = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = pyExe,
+                        Arguments = args,
+                        WorkingDirectory = daemonDir,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        StandardOutputEncoding = System.Text.Encoding.UTF8,
+                        StandardErrorEncoding = System.Text.Encoding.UTF8
+                    }
+                };
+                proc.OutputDataReceived += (s, ev) => DiagnosticTraceLogger.Instance.WriteDaemonOutput("VOICE", false, ev.Data);
+                proc.ErrorDataReceived += (s, ev) => DiagnosticTraceLogger.Instance.WriteDaemonOutput("VOICE", true, ev.Data);
+                proc.Start();
+                proc.BeginOutputReadLine();
+                proc.BeginErrorReadLine();
+                this.voiceDaemonProcess = proc;
 
+                this.voiceStatus.StatusMessage = "DAEMON: STARTING (loading ONNX models ~6s)...";
+                this.OnPropertyChanged(nameof(this.VoiceStatusText));
                 this.LatestLogText = "[VOICE] Launching Hollywood Voice Daemon (Parakeet + Kokoro-82M)...";
                 System.Threading.Tasks.Task.Run(async () =>
                 {
-                    await System.Threading.Tasks.Task.Delay(3500);
-                    await this.engine.Voice.CheckDaemonHealthAsync();
+                    for (int attempt = 0; attempt < 10; attempt++)
+                    {
+                        await System.Threading.Tasks.Task.Delay(1500);
+                        if (await this.engine.Voice.CheckDaemonHealthAsync()) break;
+                    }
                 });
             }
             catch (Exception ex)
@@ -1464,18 +1627,34 @@ namespace KinectOmniSuite.ViewModels
 
         private void OnInteractionTelemetryUpdated(object sender, InteractionTelemetryData data)
         {
-            this.uiDispatcher.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
+            if (Interlocked.Exchange(ref this.interactionRenderPending, 1) != 0) return;
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
             {
-                this.InteractionTelemetryUpdated?.Invoke(this, data);
+                try
+                {
+                    this.InteractionTelemetryUpdated?.Invoke(this, data);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref this.interactionRenderPending, 0);
+                }
             }));
         }
 
         private void OnFusionPreviewReady(object sender, byte[] bgra32)
         {
             if (bgra32 == null) return;
-            this.uiDispatcher.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
+            if (Interlocked.Exchange(ref this.fusionRenderPending, 1) != 0) return;
+            this.uiDispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
             {
-                this.fusionBitmap.WritePixels(new Int32Rect(0, 0, 640, 480), bgra32, 640 * 4, 0);
+                try
+                {
+                    this.fusionBitmap.WritePixels(new Int32Rect(0, 0, 640, 480), bgra32, 640 * 4, 0);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref this.fusionRenderPending, 0);
+                }
             }));
         }
 

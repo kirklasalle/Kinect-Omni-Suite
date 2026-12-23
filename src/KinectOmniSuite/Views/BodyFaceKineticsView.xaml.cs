@@ -225,14 +225,32 @@ namespace KinectOmniSuite.Views
 
         private void Update3DAnatomy(BodyFrameData body)
         {
-            if (this.assetPack == null || !this.assetPack.IsLoaded || !body.HasTrackedSkeleton) return;
-
             bool showXray = this.CkXrayMirror.IsChecked == true;
-            this.AnatomyViewport.Visibility = showXray ? Visibility.Visible : Visibility.Collapsed;
-            if (!showXray) return;
+            if (body == null || !body.HasTrackedSkeleton)
+            {
+                // CRITICAL: Always collapse Viewport3D when no skeleton is tracked so raw unscaled
+                // origin meshes NEVER fill the camera viewport!
+                this.AnatomyViewport.Visibility = Visibility.Collapsed;
+                this.TrackingHintBanner.Visibility = Visibility.Visible;
+                if (body != null && !string.IsNullOrEmpty(body.TrackingHint))
+                {
+                    this.TrackingHintText.Text = body.TrackingHint;
+                }
+                return;
+            }
+
+            this.TrackingHintBanner.Visibility = Visibility.Collapsed;
+            if (this.assetPack == null || !this.assetPack.IsLoaded || !showXray)
+            {
+                this.AnatomyViewport.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            this.AnatomyViewport.Visibility = Visibility.Visible;
 
             // 1. Update Head Anatomy (Skull + Hinged Jaw + Brain + Muscles + Eyes)
-            if (body.Joints.TryGetValue(JointType.Head, out var headJoint))
+            if (body.Joints.TryGetValue(JointType.Head, out var headJoint) &&
+                headJoint.TrackingState != JointTrackingState.NotTracked && headJoint.Z >= 0.35f)
             {
                 double fitS = this.FitScaleSlider.Value;
                 double fitY = this.FitYSlider.Value;
@@ -249,6 +267,11 @@ namespace KinectOmniSuite.Views
                 {
                     this.jawRotation.Angle = body.Face.JawLower * 26.0;
                 }
+            }
+            else if (this.headTransformGroup != null)
+            {
+                this.headTransformGroup.Children.Clear();
+                this.headTransformGroup.Children.Add(new ScaleTransform3D(0, 0, 0));
             }
 
             // 2. Articulate ALL 14 REAL BodyParts3D Post-Cranial Segments onto Kinect's 20 joints!
@@ -272,13 +295,26 @@ namespace KinectOmniSuite.Views
         {
             if (!this.bodyTransforms.TryGetValue(segName, out var tg)) return;
             if (!this.assetPack.BodySegmentMeshes.TryGetValue(segName, out var seg)) return;
-            if (!body.Joints.TryGetValue(aType, out var ja) || !body.Joints.TryGetValue(bType, out var jb)) return;
+            if (!body.Joints.TryGetValue(aType, out var ja) || !body.Joints.TryGetValue(bType, out var jb) ||
+                ja.TrackingState == JointTrackingState.NotTracked || jb.TrackingState == JointTrackingState.NotTracked ||
+                ja.Z < 0.35f || jb.Z < 0.35f)
+            {
+                // Collapse untracked segments (e.g., lower body in Seated 10-joint mode)
+                tg.Children.Clear();
+                tg.Children.Add(new ScaleTransform3D(0, 0, 0));
+                return;
+            }
 
             var pa = new Point3D(-ja.X, ja.Y, ja.Z);
             var pb = new Point3D(-jb.X, jb.Y, jb.Z);
             Vector3D dir = pb - pa;
             double boneLen = dir.Length;
-            if (boneLen < 0.02) return;
+            if (boneLen < 0.02)
+            {
+                tg.Children.Clear();
+                tg.Children.Add(new ScaleTransform3D(0, 0, 0));
+                return;
+            }
 
             double segLen = Math.Max(0.05, seg.Size[1]);
             double sY = boneLen / segLen;
@@ -334,6 +370,7 @@ namespace KinectOmniSuite.Views
                 foreach (var pair in BonePairs)
                 {
                     if (!body.Joints.TryGetValue(pair.Item1, out var a) || !body.Joints.TryGetValue(pair.Item2, out var b)) continue;
+                    if (a.TrackingState == JointTrackingState.NotTracked || b.TrackingState == JointTrackingState.NotTracked) continue;
                     bool inferred = a.TrackingState == JointTrackingState.Inferred || b.TrackingState == JointTrackingState.Inferred;
                     var line = new Line
                     {
@@ -351,6 +388,7 @@ namespace KinectOmniSuite.Views
 
                 foreach (var j in body.Joints.Values)
                 {
+                    if (j.TrackingState == JointTrackingState.NotTracked) continue;
                     bool inferred = j.TrackingState == JointTrackingState.Inferred;
                     var dot = new Ellipse
                     {

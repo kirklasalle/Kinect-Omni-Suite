@@ -51,7 +51,12 @@
 
   <section class="card">
     <h2>3D Skeleton · Fresnel X-Ray Shader (xray-mirror)</h2>
-    <div class="viewport"><canvas id="gl"></canvas></div>
+    <div class="viewport">
+      <canvas id="gl"></canvas>
+      <div id="skelHud" style="position:absolute;bottom:10px;left:50%;transform:translateX(-50%);padding:5px 10px;border-radius:4px;background:rgba(11,14,18,0.86);border:1px solid #FFB300;color:#FFB300;font:10.5px/1.2 'Cascadia Mono',Consolas,monospace;white-space:nowrap;">
+        AWAITING USER IN DEPTH RANGE (0.85–3.5 m) — OR ENABLE DEMO SIM
+      </div>
+    </div>
   </section>
 
   <section class="card">
@@ -116,25 +121,41 @@ ws.onmessage = ev => {
 // Three.js 3D X-Ray Viewport using Fresnel rim-glow shader inspired by xray-mirror
 import("https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js").then(THREE => {
   const canvas = document.getElementById("gl");
+  const skelHud = document.getElementById("skelHud");
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   const scene = new THREE.Scene();
-  const cam = new THREE.PerspectiveCamera(45, 1, 0.1, 20);
-  cam.position.set(0, 0.1, -2.5);
-  cam.lookAt(0, 0, 1.5);
+  const cam = new THREE.PerspectiveCamera(48, 1, 0.05, 25);
+  cam.position.set(0, 0.15, -0.35);
+  cam.lookAt(0, 0.0, 1.85);
 
   const xrayMat = new THREE.ShaderMaterial({
     uniforms: { uColor: { value: new THREE.Color(0x00E5FF) } },
     vertexShader: `varying vec3 vN, vV; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform vec3 uColor; varying vec3 vN, vV; void main(){ float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.1); gl_FragColor = vec4(uColor, clamp(0.12 + 0.88 * rim, 0.0, 1.0)); }`,
+    fragmentShader: `uniform vec3 uColor; varying vec3 vN, vV; void main(){ float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.1); gl_FragColor = vec4(uColor, clamp(0.18 + 0.82 * rim, 0.0, 1.0)); }`,
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
   });
 
-  const grid = new THREE.GridHelper(4, 16, 0x00E5FF, 0x25303F);
-  grid.position.set(0, -1.05, 1.6);
+  const grid = new THREE.GridHelper(4.5, 18, 0x00E5FF, 0x25303F);
+  grid.position.set(0, -1.05, 1.85);
   scene.add(grid);
 
+  const BONE_PAIRS = [
+    ["Head","ShoulderCenter"],["ShoulderCenter","Spine"],["Spine","HipCenter"],
+    ["ShoulderCenter","ShoulderLeft"],["ShoulderLeft","ElbowLeft"],["ElbowLeft","WristLeft"],["WristLeft","HandLeft"],
+    ["ShoulderCenter","ShoulderRight"],["ShoulderRight","ElbowRight"],["ElbowRight","WristRight"],["WristRight","HandRight"],
+    ["HipCenter","HipLeft"],["HipLeft","KneeLeft"],["KneeLeft","AnkleLeft"],["AnkleLeft","FootLeft"],
+    ["HipCenter","HipRight"],["HipRight","KneeRight"],["KneeRight","AnkleRight"],["AnkleRight","FootRight"]
+  ];
+
   const jointMeshes = {};
-  const sphereGeo = new THREE.SphereGeometry(0.036, 12, 12);
+  const sphereGeo = new THREE.SphereGeometry(0.032, 12, 12);
+  const bonePositions = new Float32Array(BONE_PAIRS.length * 2 * 3);
+  const boneGeo = new THREE.BufferGeometry();
+  boneGeo.setAttribute("position", new THREE.BufferAttribute(bonePositions, 3));
+  const boneMat = new THREE.LineBasicMaterial({ color: 0x00E5FF, transparent: true, opacity: 0.92 });
+  const boneLines = new THREE.LineSegments(boneGeo, boneMat);
+  boneLines.frustumCulled = false;
+  scene.add(boneLines);
 
   function resize() {
     const r = canvas.parentElement.getBoundingClientRect();
@@ -147,15 +168,41 @@ import("https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js").then(
 
   function animate() {
     requestAnimationFrame(animate);
-    if (latestJoints) {
+    const hasJoints = latestJoints && latestJoints.length > 0;
+    if (hasJoints) {
+      skelHud.textContent = `TRACKING LOCKED (${latestJoints.length} JOINTS)`;
+      skelHud.style.borderColor = "#00E676";
+      skelHud.style.color = "#00E676";
+      const map = {};
       for (const j of latestJoints) {
         if (!jointMeshes[j.type]) {
           const m = new THREE.Mesh(sphereGeo, xrayMat);
           scene.add(m);
           jointMeshes[j.type] = m;
         }
-        jointMeshes[j.type].position.set(-j.x, j.y, j.z);
+        const m = jointMeshes[j.type];
+        m.visible = j.state !== "NotTracked";
+        m.position.set(-j.x, j.y, j.z);
+        map[j.type] = j;
       }
+      let pIdx = 0;
+      for (const [aName, bName] of BONE_PAIRS) {
+        const a = map[aName], b = map[bName];
+        if (a && b && a.state !== "NotTracked" && b.state !== "NotTracked") {
+          bonePositions[pIdx++] = -a.x; bonePositions[pIdx++] = a.y; bonePositions[pIdx++] = a.z;
+          bonePositions[pIdx++] = -b.x; bonePositions[pIdx++] = b.y; bonePositions[pIdx++] = b.z;
+        } else {
+          for (let k = 0; k < 6; k++) bonePositions[pIdx++] = 0;
+        }
+      }
+      boneGeo.attributes.position.needsUpdate = true;
+      boneLines.visible = true;
+    } else {
+      skelHud.textContent = "AWAITING USER IN DEPTH RANGE (0.85–3.5 m) — OR ENABLE DEMO SIM";
+      skelHud.style.borderColor = "#FFB300";
+      skelHud.style.color = "#FFB300";
+      for (const k in jointMeshes) jointMeshes[k].visible = false;
+      boneLines.visible = false;
     }
     renderer.render(scene, cam);
   }

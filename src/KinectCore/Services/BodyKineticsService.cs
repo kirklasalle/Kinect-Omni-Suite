@@ -27,6 +27,7 @@ namespace KinectCore.Services
 
         private bool isRecording;
         private int recordedFrames;
+        private int lastTrackedCount;
         private StreamWriter csvWriter;
         private string currentRecordingPath;
         private double simPhase;
@@ -63,9 +64,12 @@ namespace KinectCore.Services
 
             Skeleton primary = null;
             int trackedCount = 0;
+            int positionOnlyCount = 0;
+            float nearestCandidateZ = float.MaxValue;
             foreach (Skeleton sk in this.skeletons)
             {
-                if (sk != null && sk.TrackingState == SkeletonTrackingState.Tracked)
+                if (sk == null) continue;
+                if (sk.TrackingState == SkeletonTrackingState.Tracked)
                 {
                     trackedCount++;
                     if (primary == null || sk.Position.Z < primary.Position.Z)
@@ -73,9 +77,49 @@ namespace KinectCore.Services
                         primary = sk;
                     }
                 }
+                else if (sk.TrackingState == SkeletonTrackingState.PositionOnly)
+                {
+                    positionOnlyCount++;
+                    if (sk.Position.Z > 0.1f && sk.Position.Z < nearestCandidateZ)
+                    {
+                        nearestCandidateZ = sk.Position.Z;
+                    }
+                }
             }
 
             bodyData.TrackedSkeletonCount = trackedCount;
+            bodyData.PositionOnlyCount = positionOnlyCount;
+            bodyData.NearestCandidateMeters = nearestCandidateZ < float.MaxValue ? nearestCandidateZ : 0f;
+
+            if (trackedCount != this.lastTrackedCount)
+            {
+                DiagnosticTraceLogger.Instance.WriteStateTransition(
+                    "BODY",
+                    this.lastTrackedCount + " tracked",
+                    trackedCount + " tracked",
+                    positionOnlyCount > 0 ? ("PositionOnly=" + positionOnlyCount + " @" + bodyData.NearestCandidateMeters.ToString("0.00") + "m") : "no candidates");
+                this.lastTrackedCount = trackedCount;
+            }
+
+            if (primary == null)
+            {
+                bool isDefaultRange = true;
+                try { isDefaultRange = sensor.DepthStream.Range == DepthRange.Default; } catch { }
+                if (positionOnlyCount > 0 && bodyData.NearestCandidateMeters > 0.1f)
+                {
+                    bodyData.TrackingHint = string.Format(
+                        "USER DETECTED AT {0:0.00} m (POSITION ONLY) — Move torso/arms slightly or step back to 1.0–2.5 m to lock skeleton.",
+                        bodyData.NearestCandidateMeters);
+                }
+                else if (isDefaultRange)
+                {
+                    bodyData.TrackingHint = "AWAITING SKELETON LOCK — Xbox 360 Kinect requires 0.85–3.5 m distance (keep head & shoulders visible; Tilt 0° recommended).";
+                }
+                else
+                {
+                    bodyData.TrackingHint = "AWAITING SKELETON LOCK — Step to 0.5–3.0 m in front of the sensor with head & shoulders visible.";
+                }
+            }
             if (primary != null)
             {
                 bodyData.HasTrackedSkeleton = true;
